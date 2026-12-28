@@ -1,0 +1,5 @@
+{"at": "2026-12-28T15:51:32+0530", "cmd": "gate", "program": "3cbf0005d59af69f", "metrics": {"right": 0.9631578947368421, "right_and_accepted": 0.8982456140350877, "wrong_but_accepted": 0.008771929824561403, "cases_done": 0.8697916666666666}, "passed": true}
+{"at": "2026-12-28T15:51:36+0530", "cmd": "judge", "program": "3cbf0005d59af69f", "sealed": "c96910e9831b1735", "metrics": {"right": 0.9735849056603774, "right_and_accepted": 0.9150943396226415, "wrong_but_accepted": 0.005660377358490566, "cases_done": 0.8932584269662921}, "passed": true}
+{"at": "2026-12-28T15:51:47+0530", "cmd": "gate", "program": "3cbf0005d59af69f", "metrics": {"right": 0.9666080843585237, "right_and_accepted": 0.9015817223198594, "wrong_but_accepted": 0.007029876977152899, "cases_done": 0.8697916666666666}, "passed": true}
+{"at": "2026-12-28T15:51:49+0530", "cmd": "disputes", "split": "sealed", "program": "9ea20de5e518dea4", "accepted_misses": 3}
+{"at": "2026-12-28T15:51:56+0530", "cmd": "audit", "split": "sealed", "shown": 40, "seed": 0}

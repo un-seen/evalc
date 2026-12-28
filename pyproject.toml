@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "evalc"
+version = "0.1.0"
+description = "Write the eval, get the program. A compiler whose source file is an eval: an agent writes the code, and it only builds if it passes cases it has never seen."
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+authors = [{ name = "hedwigai Inc." }]
+keywords = ["evals", "coding-agents", "program-synthesis", "compiler", "llm", "rl-environments"]
+classifiers = ["Programming Language :: Python :: 3", "Topic :: Software Development :: Compilers", "Topic :: Software Development :: Testing"]
+
+[project.urls]
+Homepage = "https://github.com/un-seen/evalc"
+
+[project.scripts]
+evalc = "evalc:main"
+
+[tool.hatch.build.targets.wheel]
+only-include = ["evalc.py"]
+
+[tool.hatch.build.targets.sdist]
+include = ["evalc.py", "tests", "README.md", "LICENSE"]

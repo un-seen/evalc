@@ -1,0 +1,7 @@
+{
+  "name": "sms-spam",
+  "about": "Decide whether a text message is spam or ham (a message from a person). Hold the ones that are not clear.",
+  "fields": {"label": {"type": "choice"}},
+  "targets": {"right_and_accepted": [">=", 0.95], "wrong_but_accepted": ["<=", 0.01]},
+  "cases": {"search": "search.jsonl", "gate": "gate.jsonl", "sealed": "sealed.jsonl"}
+}

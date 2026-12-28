@@ -1,0 +1,15 @@
+{
+  "name": "metar",
+  "about": "Decode a raw airport weather report (METAR) into the values the US National Weather Service publishes for it.",
+  "fields": {
+    "wind_from": {"type": "text"},
+    "wind_knots": {"type": "number"},
+    "gust_knots": {"type": "number"},
+    "visibility_miles": {"type": "text"},
+    "temperature_c": {"type": "number", "tolerance": 0.05},
+    "dewpoint_c": {"type": "number", "tolerance": 0.05},
+    "pressure_hpa": {"type": "number", "tolerance": 0.15}
+  },
+  "targets": {"right_and_accepted": [">=", 0.97], "wrong_but_accepted": ["<=", 0.005]},
+  "cases": {"search": "search.jsonl", "gate": "gate.jsonl", "sealed": "sealed.jsonl"}
+}

@@ -1,0 +1,11 @@
+{
+  "name": "receipts",
+  "about": "Read the subtotal, the tax and the total from a photographed Indonesian receipt, given its words and where each one sits on the page. Amounts are in rupiah. A value the receipt does not print is null.",
+  "fields": {
+    "subtotal": {"type": "number"},
+    "tax": {"type": "number"},
+    "total": {"type": "number"}
+  },
+  "targets": {"right_and_accepted": [">=", 0.80], "wrong_but_accepted": ["<=", 0.03]},
+  "cases": {"search": "search.jsonl", "gate": "gate.jsonl", "sealed": "sealed.jsonl"}
+}
