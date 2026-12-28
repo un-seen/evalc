@@ -1,0 +1,17 @@
+{
+  "name": "flights",
+  "about": "Follow one airliner from its position reports, about one every 90 seconds. After each report say what it is doing (ground, climb, level or descend, judged from a minute before the report to a minute after it) and how many times it has landed since the first report. Reports can be missing: with a distant receiver nothing is heard near the ground, so a landing may have to be worked out from the reports on either side of it. A report sent from the ground has no altitude.",
+  "fields": {
+    "phase": {"type": "choice"},
+    "landings": {"type": "number"}
+  },
+  "targets": {"right_and_accepted": [">=", 0.90], "wrong_but_accepted": ["<=", 0.01], "cases_clean": [">=", 0.70]},
+  "rules": [
+    "landings >= was.landings",
+    "phase != 'ground' or was.phase == 'ground' or landings > was.landings"
+  ],
+  "reward": {"right": 1, "held": 0, "wrong": -20, "broken_rule": -100},
+  "seconds_per_case": 5,
+  "workers": 4,
+  "cases": {"search": "search.jsonl", "gate": "gate.jsonl", "sealed": "sealed.jsonl"}
+}

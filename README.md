@@ -4,7 +4,7 @@
 
 evalc is a compiler. `javac` compiles Java, and `evalc` compiles an eval: a set of cases with their right answers, and how often a program must get them right. A coding agent writes the program. The build passes only if the program meets your targets on cases the agent never saw.
 
-This repository has four programs built this way. The first decodes airport weather reports. This is its verdict on 285 reports from airports the agent never saw:
+This repository has five programs built this way. The first decodes airport weather reports. This is its verdict on 285 reports from airports the agent never saw:
 
 ```
 $ evalc judge environments/metar/spec.json programs/metar
@@ -13,6 +13,7 @@ sealed: 285 cases in 0.1 s
   right_and_accepted    99.80%   target >= 97.00%   met
   wrong_but_accepted     0.00%   target <= 0.50%   met
   cases_done            98.95%
+  cases_clean          100.00%
   0 of 1995 fields wrong but accepted, in 0 of 285 cases
   so the true rate is below 0.15% of fields if fields fail separately, and below 1.05% of cases (95%)
 PASSED
@@ -82,6 +83,34 @@ This borrows from TLA+, a language for writing down a system's design and checki
 
 Name the file in the input: `{"photo": {"file": "photos/1.jpg"}}`. The program gets the path of a copy. A spec can also list packages with exact versions, such as a text reader with its model inside. evalc installs them once, and the program still runs with no network.
 
+## A program can follow something over time
+
+A case can be a sequence. It lists events, and the right state after each one:
+
+```json
+{"id": "flight-1", "events": [{"altitude_ft": 2450}, {"altitude_ft": null}], "states": [{"landings": 0}, {"landings": 1}]}
+```
+
+The program defines `step(state, event)` and returns the new state: the fields, and `memory` for anything else it wants to keep. evalc passes that state back with the next event. The program cannot see later events. All sequences take turns, one step each, so a program that keeps data anywhere else mixes them up.
+
+Rules can compare a value with an earlier one:
+
+```json
+"rules": ["landings >= was.landings"]
+```
+
+`was.landings` is the last earlier value that the program accepted. `cases_clean` is a target for whole sequences: the share with no wrong accepted value.
+
+## Every step has a reward
+
+`evalc reward SPEC PROGRAM` prints a reward for each case, and for each step of a sequence. You can use it to train a model on the environment. The spec sets the amounts:
+
+```json
+"reward": {"right": 1, "held": 0, "wrong": -20, "broken_rule": -100}
+```
+
+A wrong accepted value costs far more than a held one, so guessing does not pay.
+
 ## How a build works
 
 | Step | Cases used | What the agent learns |
@@ -93,7 +122,7 @@ Name the file in the input: `{"photo": {"file": "photos/1.jpg"}}`. The program g
 
 The program runs with no network, no file writes and no way to read the case files. It sees one input at a time.
 
-## Four programs that passed
+## Five programs that passed
 
 Each target was set before a program was written. Each row is the program's one verdict on the sealed cases.
 
@@ -103,8 +132,9 @@ Each target was set before a program was written. Each row is the program's one 
 | [`receipts`](programs/receipts/program.py) | Reads the subtotal, tax and total from a receipt's words and their positions | **91.5%** (target 80%) | **3 of 530**, 0.57% (limit 3%) | 3.4 minutes |
 | [`receipt-photos`](programs/receipt-photos/program.py) | Reads the same three amounts from a photo of the receipt | **89.1%** (target 70%) | **4 of 530**, 0.75% (limit 3%) | 18 minutes |
 | [`sms-spam`](programs/sms-spam/program.py) | Sorts text messages into spam and ham, meaning messages from people | **97.3%** (target 95%) | **6 of 1,529**, 0.39% (limit 1%) | 8.3 minutes |
+| [`flights`](programs/flights/program.py) | Follows an airliner from its position reports: what it is doing, and how many times it has landed | **91.9%** (target 90%) | **58 of 30,215**, 0.19% (limit 1%) | 2.8 minutes |
 
-A coding agent wrote each one in a folder made by `evalc prepare`. We read the log of its commands before running `gate` and `judge`. All four passed the gate in the first round.
+A coding agent wrote each one in a folder made by `evalc prepare`. We read the log of its commands before running `gate` and `judge`. All five passed the gate in the first round.
 
 **We also tested the first weather program on reports that did not exist when it was written.** It was finished at 10:18 UTC on 28 December 2026. On 43 reports issued from 10:20 to 11:00 that day, it got 300 of 301 values right and met both targets. The one miss was accepted: an airport sent a pressure of 1081 hPa, which is probably a typing error for 1018. The official decoder left it blank, and the program did not. This sample is small: the true rate of wrong accepted values could be as high as 1.57%. `make.py --after` in `environments/metar` draws a new set like this one.
 
@@ -113,6 +143,10 @@ A coding agent wrote each one in a folder made by `evalc prepare`. We read the l
 **The programs differ in kind.** Two are rules and arithmetic. The photo program reads the text with RapidOCR, which is open source, and accepts an amount only when the receipt's own arithmetic supports it. The spam program is a small statistical model that the agent fitted itself, with its weights in a 172 KB file. To fit it again, copy `search.jsonl` into `programs/` and run `fit.py`.
 
 **Reading from the photo cost little.** The words program gets a clean list of words and scores 91.5%. The photo program has to find the words itself and scores 89.1% on the same 178 receipts. A different agent wrote it, and it saw none of those receipts. Two of its four wrong accepted values are plain errors: it took "TOTAL" where the receipt also prints "GRAND TOTAL", and it read a damaged 54,000 as 5,000. The other two depend on how CORD labels a receipt.
+
+**The flight program counts landings that nobody heard.** We removed reports from most flights, as if the receiver were far away. The 200 sealed flights have 112 landings, and in 54 of them no report came from the ground. The program accepted no wrong landing count. We also wrote a simple program to compare. It counts only the landings it hears and never holds a value, and it accepts something wrong in 80% of flights.
+
+All 58 of its wrong accepted values are about climbing, descending or flying level. In 49 of them it said "level" and the aircraft was climbing or descending. The answer covers the minute after each report, which the program cannot see. In 75% of flights it accepted nothing wrong. The target was 70%, but 200 flights are too few to show that the true share is above 70%.
 
 **The receipt answers disagree with each other.** Some receipts print one amount beside "Sub Total" and then the cash paid. CORD, the public dataset they come from, calls that amount the subtotal on some receipts and the total on others. The program holds many of these for a person.
 
@@ -130,6 +164,7 @@ A coding agent wrote each one in a folder made by `evalc prepare`. We read the l
 | `evalc disputes SPEC PROGRAM` | Shows accepted misses beside their input, so you can see which side is wrong |
 | `evalc rules SPEC PROGRAM INPUTS` | Checks the rules on inputs that have no answers |
 | `evalc run SPEC PROGRAM INPUTS` | Runs the program, one JSON line out for each input |
+| `evalc reward SPEC PROGRAM` | Prints the reward for each search case and step |
 | `evalc audit SPEC` | Prints random answers to check by hand, and says what a clean sample would prove |
 
 ## Your answers are probably wrong somewhere
@@ -153,11 +188,12 @@ An environment is a spec, its cases and the script that made them. Public data o
 
 ## Data and licences
 
-evalc is under the MIT licence. The cases keep their own:
+evalc is under the MIT licence. The cases keep their own licences:
 
 - `metar`: reports from the [Aviation Weather Center](https://aviationweather.gov) of the US National Weather Service, in the public domain.
 - `receipts`: [CORD v2](https://huggingface.co/datasets/naver-clova-ix/cord-v2) by Park et al., 2019, CC BY 4.0. We kept the words and their boxes, and removed the label on each word.
 - `sms-spam`: [SMS Spam Collection](https://archive.ics.uci.edu/dataset/228/sms+spam+collection) by Almeida and Hidalgo, 2011, CC BY 4.0. We removed repeated messages.
 - `receipt-photos`: the photos of the same CORD receipts, CC BY 4.0. They are not in this repository: `make.py` downloads 1.4 GB and makes smaller copies.
+- `flights`: contains information from [adsb.lol](https://github.com/adsblol/globe_history_2026), made available under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Our three case files are under the same licence. We kept one report every 90 seconds, removed some reports, and removed the aircraft and flight names.
 
 Made by [hedwigai](https://www.hedwigai.com).

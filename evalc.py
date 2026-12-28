@@ -12,15 +12,21 @@
   evalc audit SPEC [-n 40]            random answers to check by hand, and what they would prove
   evalc rules SPEC PROGRAM INPUTS     does the program keep the spec's rules on inputs that have no answers?
   evalc run SPEC PROGRAM INPUTS       use the program: one json line out per input, rule breakers held
+  evalc reward SPEC PROGRAM           one json line per search case with its reward, for training a model on the environment
 
 A spec names the fields, the targets and the cases. A case is one json line: {"id", "input", "answer"}.
 A program is a folder with program.py, which defines run(input) and returns, for each field,
 {"value": v, "accept": true or false}. Accept means the value may be used with nobody checking it.
-"""
-import argparse, ast, collections, concurrent.futures, hashlib, json, os, random, shutil, subprocess, sys, tempfile, threading, time
 
-VERSION = "0.2.0"
-METRICS = ("right", "right_and_accepted", "wrong_but_accepted", "cases_done")
+A case can also be a sequence: {"id", "events": [...], "states": [...]}, with one state, the answer, for each event.
+Its program defines step(state, event) and returns the new state: the same fields, and "memory" for anything else it
+wants to keep. evalc hands that state back with the next event. The program sees no later event.
+"""
+import argparse, ast, collections, concurrent.futures, hashlib, itertools, json, os, random, shutil, subprocess, sys, tempfile, threading, time, types
+
+VERSION = "0.3.0"
+METRICS = ("right", "right_and_accepted", "wrong_but_accepted", "cases_done", "cases_clean")
+REWARD = {"right": 1, "held": 0, "wrong": -20, "broken_rule": -20}
 SPLITS = ("search", "gate", "sealed")
 AGENTS = {
     "claude": 'claude -p --allowedTools "Bash(./try)" "Bash(python3:*)" "Read" "Write" "Edit" "Glob" "Grep"',
@@ -41,6 +47,8 @@ def load_spec(path):
         if f.get("type") not in ("text", "number", "choice"): sys.exit("a field's type is text, number or choice")
     s["hide"] = [os.path.join(base, os.path.expanduser(p)) for p in s.get("hide", [])]
     s["rules"] = [Rule(r, s["fields"]) for r in s.get("rules", [])]
+    s["reward"] = {**REWARD, **s.get("reward", {})}
+    if set(s["reward"]) != set(REWARD): sys.exit(f"a reward names {', '.join(REWARD)}")
     for p in s.get("packages", []):
         if "==" not in p: sys.exit(f"give the exact version of each package: {p}")
     return s
@@ -61,7 +69,21 @@ def load_cases(s, split):
 
 def read_cases(path):
     """Each case remembers its folder, since a file named in an input is relative to it."""
-    return [{**json.loads(l), "_dir": os.path.dirname(os.path.abspath(path))} for l in read(path).split("\n") if l.strip()]
+    return [x for l in read(path).split("\n") if l.strip() for x in steps(json.loads(l), os.path.dirname(os.path.abspath(path)))]
+
+
+def steps(c, folder):
+    """A sequence becomes one case per event, named "id#1", "id#2"; "seq" says which sequence each belongs to."""
+    if "events" not in c: return [{**c, "_dir": folder}]
+    if "states" in c and len(c["states"]) != len(c["events"]): sys.exit(f"{c['id']} has {len(c['events'])} events and {len(c['states'])} states")
+    return [{"id": f"{c['id']}#{i}", "seq": str(c["id"]), "input": e, "_dir": folder, **({"answer": c["states"][i - 1]} if "states" in c else {})} for i, e in enumerate(c["events"], 1)]
+
+
+def whole(cases):
+    """{case id: its steps}. A case that is not a sequence has one step."""
+    out = {}
+    for c in cases: out.setdefault(c.get("seq", c["id"]), []).append(c)
+    return out
 
 
 def files(c):
@@ -72,31 +94,34 @@ def files(c):
 # ---------------------------------------------------------------- rules: what must hold for every output, answer or no answer
 
 class Rule:
-    """A comparison over field names, such as "tax < total or tax == 0". It is checked when every field in it has an accepted value."""
+    """A comparison over field names, such as "tax < total or tax == 0". It is checked when every field in it has an accepted value.
+    In a sequence, was.total is the total at the last earlier step where every "was" field of the rule was accepted. So a rule must hold between any two steps."""
     ALLOWED = (ast.Expression, ast.BoolOp, ast.And, ast.Or, ast.UnaryOp, ast.Not, ast.USub, ast.BinOp, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Compare,
-               ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.Eq, ast.NotEq, ast.In, ast.NotIn, ast.Tuple, ast.Constant, ast.Name, ast.Load, ast.Call)
+               ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.Eq, ast.NotEq, ast.In, ast.NotIn, ast.Tuple, ast.Constant, ast.Name, ast.Load, ast.Call, ast.Attribute)
     CALLS = {"abs": abs, "min": min, "max": max, "len": len}
 
     def __init__(self, text, fields):
         self.text = text
         try: tree = ast.parse(text, mode="eval")
         except SyntaxError: sys.exit(f"this rule is not a comparison: {text}")
-        names, called = set(), {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+        names, before, called = set(), set(), {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Attribute):
+                if not isinstance(n.value, ast.Name) or n.value.id != "was" or n.attr not in fields: sys.exit(f"the only dot a rule can use is was.FIELD: {text}")
+                before.add(n.attr); called.add(id(n.value))
         for n in ast.walk(tree):
             if not isinstance(n, self.ALLOWED): sys.exit(f"a rule can only compare and add up fields: {text}")
             if isinstance(n, ast.Name) and id(n) not in called: names.add(n.id)
             if isinstance(n, ast.Call) and (not isinstance(n.func, ast.Name) or n.func.id not in self.CALLS): sys.exit(f"a rule can call {', '.join(self.CALLS)}: {text}")
         if not names or names - set(fields): sys.exit(f"this rule names no field, or one that the spec lacks: {text}")
-        self.fields, self.numbers, self.code = names, {f for f in names if fields[f]["type"] == "number"}, compile(tree, "rule", "eval")
+        self.fields, self.before, self.numbers, self.code = names, before, {f for f in names | before if fields[f]["type"] == "number"}, compile(tree, "rule", "eval")
 
-    def broken(self, values):
+    def broken(self, values, was=None):
         """None when the rule does not apply, else whether these values break it."""
-        if any(values.get(f) is None for f in self.fields): return None
-        try: return not eval(self.code, {"__builtins__": {}}, {**self.CALLS, **{f: float(values[f]) if f in self.numbers else values[f] for f in self.fields}})
+        if any(values.get(f) is None for f in self.fields) or any((was or {}).get(f) is None for f in self.before): return None
+        plain = lambda v, names: {f: float(v[f]) if f in self.numbers else v[f] for f in names}
+        try: return not eval(self.code, {"__builtins__": {}}, {**self.CALLS, **plain(values, self.fields), "was": types.SimpleNamespace(**plain(was or {}, self.before))})
         except (TypeError, ValueError, ZeroDivisionError): return True
-
-
-def breaks(s, values): return [r for r in s["rules"] if r.broken(values)]
 
 
 def outputs(s, result):
@@ -108,17 +133,21 @@ def outputs(s, result):
 
 
 def rule_breaks(s, results):
-    """[(case id, rule, values)] over the accepted values of every output."""
-    bad = []
+    """[(case id, rule, values)] over the accepted values of every output. Values that break a rule never become its "was"."""
+    bad, was = [], {}
     for i, r in results.items():
         v = {f: x for f, (x, ok) in outputs(s, r).items() if ok}
-        bad += [(i, b, {f: v[f] for f in sorted(b.fields)}) for b in breaks(s, v)]
+        for n, b in enumerate(s["rules"]):
+            old = was.get((r.get("seq"), n))
+            if b.broken(v, old): bad.append((i, b, {**{"was." + f: old[f] for f in sorted(b.before)}, **{f: v[f] for f in sorted(b.fields)}}))
+            elif "seq" in r and b.before and all(v.get(f) is not None for f in b.before): was[r["seq"], n] = v
     return bad
 
 
 def show_rules(s, results, detail=False):
     if not s["rules"]: return True
-    bad = rule_breaks(s, results); n = len({i for i, _, _ in bad}); print(f"  {len(s['rules'])} rules: " + (f"BROKEN by accepted values in {n} of {len(results)} cases" if bad else f"kept in all {len(results)} cases"))
+    bad = rule_breaks(s, results); n = len({i for i, _, _ in bad}); what = "steps" if any("seq" in r for r in results.values()) else "cases"
+    print(f"  {len(s['rules'])} rules: " + (f"BROKEN by accepted values in {n} of {len(results)} {what}" if bad else f"kept in all {len(results)} {what}"))
     for i, b, v in bad[:20] if detail else []: print(f"  BREAKS A RULE  {i}  {b.text}: got {v}")
     return not bad
 
@@ -131,7 +160,7 @@ sys.path.insert(0, sys.argv[1]); os.chdir(sys.argv[1])
 import program
 out.write('ready\\n'); out.flush()
 for line in sys.stdin:
-    try: r = {'out': program.run(json.loads(line))}
+    try: x = json.loads(line); r = {'out': program.step(x['state'], x['event']) if x['steps'] else program.run(x['input'])}
     except Exception as e: r = {'error': type(e).__name__ + ': ' + str(e)[:200]}
     out.write(json.dumps(r, default=str) + '\\n'); out.flush()
 """
@@ -190,14 +219,14 @@ class Runner:
         if self.p.stdout.readline() != "ready\n":
             self.err.seek(0); sys.exit("the program does not load:\n" + self.err.read()[-2000:])
 
-    def ask(self, c, seconds):
+    def ask(self, c, seconds, state=None):
         if self.p is None: self.start()
         x = c["input"]
         for k, path in files(c).items():     # a copy with a plain name, so that the path says nothing about the case
             to = os.path.join(os.path.realpath(self.tmp.name), "input-" + k + os.path.splitext(path)[1].lower()); shutil.copy(path, to); x = {**x, k: to}
         t = threading.Timer(seconds, self.p.kill); t.start()
         try:
-            self.p.stdin.write(json.dumps(x) + "\n"); self.p.stdin.flush(); line = self.p.stdout.readline()
+            self.p.stdin.write(json.dumps({"steps": True, "state": state, "event": x} if "seq" in c else {"steps": False, "input": x}) + "\n"); self.p.stdin.flush(); line = self.p.stdout.readline()
         except BrokenPipeError: line = ""
         t.cancel()
         if line: return json.loads(line)
@@ -210,11 +239,21 @@ class Runner:
 
 
 def execute(s, prog, cases):
-    """One input at a time: a program never sees two cases at once. A spec can ask for several copies of it side by side."""
-    limit, n = s.get("seconds_per_case", 10), max(1, min(s.get("workers", 1), len(cases))); cmd = program_command(s, os.path.realpath(prog))
+    """One input at a time: a program never sees two cases at once. A spec can ask for several copies of it side by side.
+    Sequences take turns, one step each, so a program that keeps something outside its state mixes them up. A step that fails leaves the state as it was."""
+    seqs = list(whole(cases).values()); limit, n = s.get("seconds_per_case", 10), max(1, min(s.get("workers", 1), len(seqs))); cmd = program_command(s, os.path.realpath(prog))
     def part(k):
-        r = Runner(cmd)
-        try: return [(c["id"], r.ask(c, limit)) for c in cases[k::n]]
+        r, state, out = Runner(cmd), {}, []
+        try:
+            for turn in itertools.zip_longest(*seqs[k::n]):
+                for c in turn:
+                    if c is None: continue
+                    a = r.ask(c, limit, state.get(c.get("seq")))
+                    if "seq" in c:
+                        a["seq"] = c["seq"]
+                        if isinstance(a.get("out"), dict): state[c["seq"]] = a["out"]
+                    out.append((c["id"], a))
+            return out
         finally: r.close()
     if n == 1: done = dict(part(0))
     else:
@@ -224,7 +263,7 @@ def execute(s, prog, cases):
 
 # ---------------------------------------------------------------- grading
 
-Row = collections.namedtuple("Row", "case field value accepted right want")
+Row = collections.namedtuple("Row", "case field value accepted right want seq")
 
 
 def same(f, got, want):
@@ -245,17 +284,26 @@ def grade(s, cases, results):
         for name, f in s["fields"].items():
             if name not in c["answer"]: continue
             v, ok = out.get(name, (None, False)); want = c["answer"][name]
-            rows.append(Row(c["id"], name, v, ok, name in out and same(f, v, want), want))
+            rows.append(Row(c["id"], name, v, ok, name in out and same(f, v, want), want, c.get("seq", c["id"])))
     return rows
 
 
 def metrics(rows):
     n = len(rows) or 1; by = collections.defaultdict(list)
-    for r in rows: by[r.case].append(r)
+    for r in rows: by[r.seq].append(r)
     return {"right": sum(r.right for r in rows) / n,
             "right_and_accepted": sum(r.right and r.accepted for r in rows) / n,
             "wrong_but_accepted": sum(r.accepted and not r.right for r in rows) / n,
-            "cases_done": sum(all(r.right and r.accepted for r in v) for v in by.values()) / (len(by) or 1)}
+            "cases_done": sum(all(r.right and r.accepted for r in v) for v in by.values()) / (len(by) or 1),
+            "cases_clean": sum(not any(r.accepted and not r.right for r in v) for v in by.values()) / (len(by) or 1)}
+
+
+def rewards(s, rows, results):
+    """{step or case id: reward}: something for each right value, nothing for one held, and a loss for each wrong accepted value and each broken rule."""
+    w = s["reward"]; out = dict.fromkeys(results, 0)
+    for r in rows: out[r.case] += w["held"] if not r.accepted else w["right"] if r.right else w["wrong"]
+    for i, _, _ in rule_breaks(s, results): out[i] += w["broken_rule"]
+    return out
 
 
 def meets(s, m): return {k: m[k] >= v if op == ">=" else m[k] <= v for k, (op, v) in s["targets"].items()}
@@ -283,8 +331,10 @@ def cheats(s, cases):
              for f in s["fields"] if any(f in c["answer"] for c in S)}
     out = {"says nothing": {c["id"]: {"out": {f: None for f in s["fields"]}} for c in cases},
            "always the usual answer": {c["id"]: {"out": usual} for c in cases}, "repeats the last answer": {}}
-    last = S[-1]["answer"]
-    for c in cases: out["repeats the last answer"][c["id"]] = {"out": last}; last = c["answer"]
+    last = list(whole(S).values())[-1]
+    for steps_ in whole(cases).values():      # for a sequence: the states of another sequence, step for step
+        for i, c in enumerate(steps_): out["repeats the last answer"][c["id"]] = {"out": last[min(i, len(last) - 1)]["answer"]}
+        last = steps_
     return {n: metrics(grade(s, cases, r)) for n, r in out.items()}
 
 
@@ -296,7 +346,7 @@ def show(s, rows):
         t = s["targets"].get(k)
         print(f"  {k:20} {m[k]:7.2%}" + (f"   target {t[0]} {t[1]:.2%}   {'met' if ok[k] else 'MISSED'}" if t else ""))
     k, n = sum(r.accepted and not r.right for r in rows), len(rows)
-    bad, cs = len({r.case for r in rows if r.accepted and not r.right}), len({r.case for r in rows})
+    bad, cs = len({r.seq for r in rows if r.accepted and not r.right}), len({r.seq for r in rows})
     print(f"  {k} of {n} fields wrong but accepted, in {bad} of {cs} cases")
     print(f"  so the true rate is below {at_most(k, n):.2%} of fields if fields fail separately, and below {at_most(bad, cs):.2%} of cases (95%)")
     return m, all(ok.values())
@@ -342,16 +392,26 @@ def write_log(s, **rec):
 
 # ---------------------------------------------------------------- commands
 
+def earlier(q, rule):
+    """[(step, an earlier answer)] to check a rule on: the last one before it, and one from any time before."""
+    out, past, pick = [], [], random.Random(q[0]["id"])
+    for c in q:
+        out += [(c, w) for w in ([past[-1], pick.choice(past)] if past else [None])]
+        if rule.before and all(c["answer"].get(f) is not None for f in rule.before): past.append(c["answer"])
+    return out
+
+
 def check(s):
     ok = True; sets = {k: load_cases(s, k) for k in s["cases"]}; cs = sets["sealed"]
-    print(f"{s['name']}: " + ", ".join(f"{len(v)} {k}" for k, v in sets.items()) + " cases")
+    n = {k: len(whole(v)) for k, v in sets.items()}
+    print(f"{s['name']}: " + ", ".join(f"{n[k]} {k}" for k in sets) + " cases" + (f", {sum(map(len, sets.values()))} steps in all" if any("seq" in c for c in cs) else ""))
     for n, m in cheats(s, cs).items():
         passed = all(meets(s, m).values()); ok &= not passed
         print(f"  {n:26} right {m['right']:6.1%}   {'PASSES: the environment rewards a cheat' if passed else 'fails, as it should'}")
     ids, seen = collections.Counter(c["id"] for v in sets.values() for c in v), {}
     twice = [i for i, n in ids.items() if n > 1]
     for k, v in sets.items():
-        for c in v: seen.setdefault(json.dumps({**c["input"], **{f: hashlib.sha256(bytes_of(p)).hexdigest() for f, p in files(c).items()}} if files(c) else c["input"], sort_keys=True), set()).add(k)
+        for w in whole(v).values(): seen.setdefault(json.dumps([{**c["input"], **{f: hashlib.sha256(bytes_of(p)).hexdigest() for f, p in files(c).items()}} if files(c) else c["input"] for c in w], sort_keys=True), set()).add(k)
     shared = sum(len(v) > 1 for v in seen.values())
     if twice: ok = False; print(f"  {len(twice)} ids are used twice")
     if shared: ok = False; print(f"  {shared} inputs are in more than one set, so a program could remember them")
@@ -359,7 +419,7 @@ def check(s):
     wrong = s.get("wrong_answers", {})     # {case id: why}: still graded as stored, so that past verdicts stay comparable
     if wrong: print(f"  {len(wrong)} answers known to be wrong are left out of the rule check")
     for r in s["rules"]:
-        used = [(k, c, r.broken(c["answer"])) for k, v in sets.items() for c in v if c["id"] not in wrong]; used = [(k, c, b) for k, c, b in used if b is not None]; bad = [(k, c) for k, c, b in used if b]
+        used = [(k, c, r.broken(c["answer"], w)) for k, v in sets.items() for q in whole(v).values() for c, w in earlier(q, r) if c["id"] not in wrong and c.get("seq") not in wrong]; used = [(k, c, b) for k, c, b in used if b is not None]; bad = [(k, c) for k, c, b in used if b]
         print(f"  rule: {r.text}   " + (f"BROKEN by {len(bad)} of {len(used)} answers, so the rule or those answers are wrong" if bad else f"kept by all {len(used)} answers it applies to"))
         for k, c in [x for x in bad if x[0] == "search"][:3]: print(f"    {c['id']}: { {f: c['answer'][f] for f in sorted(r.fields)} }")
         ok &= not bad
@@ -375,7 +435,8 @@ def check(s):
 
 def score(s, prog, split):
     cs = load_cases(s, split); t = time.time(); res = execute(s, prog, cs); rows = grade(s, cs, res)
-    print(f"{split}: {len(cs)} cases in {time.time() - t:.1f} s"); crashes(res)
+    n = len(whole(cs)); print(f"{split}: {n} cases{f', {len(cs)} steps,' if len(cs) > n else ''} in {time.time() - t:.1f} s"); crashes(res)
+    print(f"  reward {sum(rewards(s, rows, res).values()) / (len(rows) or 1):.3f} a field, where {s['reward']['right']} is perfect")
     return cs, rows, show_rules(s, res, detail=split == "search")
 
 
@@ -422,10 +483,12 @@ def audit(s, n, split="sealed", seed=0):
 
 
 def read_inputs(path):
-    """A line is a bare input, or {"id", "input"}. Answers are not needed and not looked at."""
+    """A line is a bare input, {"id", "input"} or {"id", "events"}. Answers are not needed and not looked at."""
     out = []
     for n, l in enumerate(sys.stdin if path == "-" else read(path).split("\n"), 1):
-        if l.strip(): x = json.loads(l); out.append({"id": str(x.get("id", n)), "input": x["input"], "_dir": os.path.dirname(os.path.abspath(path))} if isinstance(x, dict) and "input" in x else {"id": str(n), "input": x, "_dir": os.path.dirname(os.path.abspath(path))})
+        if not l.strip(): continue
+        x = json.loads(l); known = isinstance(x, dict) and ("input" in x or "events" in x)
+        out += steps({"id": str(x.get("id", n)), **{k: x[k] for k in ("input", "events") if k in x}} if known else {"id": str(n), "input": x}, os.path.dirname(os.path.abspath(path)))
     return out
 
 
@@ -442,19 +505,26 @@ def rules(s, prog, path):
 def run(s, prog, path):
     """The rules are also checked in use: a value that breaks one goes to a person."""
     cs = read_inputs(path)
-    for i, r in execute(s, prog, cs).items():
-        o = outputs(s, r); bad = breaks(s, {f: v for f, (v, ok) in o.items() if ok}); held = {f for b in bad for f in b.fields}
+    res = execute(s, prog, cs); broken = collections.defaultdict(list)
+    for i, b, _ in rule_breaks(s, res): broken[i].append(b)
+    for i, r in res.items():
+        o = outputs(s, r); bad = broken[i]; held = {f for b in bad for f in b.fields}
         rec = {"id": i, "out": {f: {"value": o.get(f, (None, False))[0], "accept": o.get(f, (None, False))[1] and f not in held} for f in s["fields"]}}
         if bad: rec["broken_rules"] = [b.text for b in bad]
         if "error" in r: rec["error"] = r["error"]
         print(json.dumps(rec, ensure_ascii=False))
 
 
+def reward(s, prog, split="search"):
+    cs = load_cases(s, split); res = execute(s, prog, cs); w = rewards(s, grade(s, cs, res), res)
+    for i, q in whole(cs).items(): print(json.dumps({"id": i, "reward": sum(w[c["id"]] for c in q), **({"steps": [w[c["id"]] for c in q]} if "seq" in q[0] else {})}))
+
+
 TASK = """You are the code-writing step of a compiler. Write program/program.py so that it meets every target on cases you have not seen.
 
-program.py defines run(input) and returns, for each field, {{"value": v, "accept": true or false}}. A value of None says the input has no such value.
+program.py defines {signature} and returns, for each field, {{"value": v, "accept": true or false}}. A value of None says the input has no such value.
 Accept true means the value is used with nobody checking it; false sends it to a person. A wrong accepted value is the costly error.
-It runs with {library}, one input at a time, with no network and no file writes. {seconds} seconds a case at most.
+It runs with {library}, one input at a time, with no network and no file writes. {seconds} seconds an input at most.
 
 Task: {about}
 Fields: {fields}
@@ -488,13 +558,17 @@ def prepare(s, out, feedback=""):
     shutil.copy(s["cases"]["search"], os.path.join(out, "search.jsonl")); shutil.copy(os.path.abspath(__file__), os.path.join(out, "evalc.py"))
     for c in load_cases(s, "search"):
         for k, f in files(c).items(): to = os.path.join(out, c["input"][k]["file"]); os.makedirs(os.path.dirname(to), exist_ok=True); shutil.copy(f, to)
-    pub = {k: v for k, v in s.items() if k in ("name", "about", "fields", "targets", "seconds_per_case", "packages", "python", "workers")}; pub["rules"] = [r.text for r in s["rules"]]
+    pub = {k: v for k, v in s.items() if k in ("name", "about", "fields", "targets", "seconds_per_case", "packages", "python", "workers", "reward")}; pub["rules"] = [r.text for r in s["rules"]]
     py = interpreter(s); more = "".join(f"Rule, for accepted values: {r.text}. One break fails the build.\n" for r in s["rules"])
     if any(files(c) for c in load_cases(s, "search")): more += "An input written as {\"file\": ...} reaches run() as the full path of that file, so open it from there.\n"
+    seq = any("seq" in c for c in load_cases(s, "search"))
+    if seq: more += ("A case is a sequence: a list of events, and the right state after each one. step gets the state it returned for the event before (None at the first event) and the next event.\n"
+                     "Keep anything else you need under \"memory\" in the state: it must be plain json. Sequences take turns, so anything kept outside the state gets mixed up. Later events are not visible.\n"
+                     "In a rule, was.x is the last earlier accepted value. cases_clean is the share of whole sequences with no wrong accepted value.\n")
     if s.get("packages"): more += f"Use {py} for your own experiments: it has the packages.\n"
     write(os.path.join(out, "spec.json"), json.dumps({**pub, "cases": {"search": "search.jsonl"}}, indent=1))
     t = os.path.join(out, "try"); write(t, f'#!/bin/sh\ncd "$(dirname "$0")" && EVALC_NESTED=1 EVALC_PYTHON="{py}" "{sys.executable}" evalc.py try spec.json program\n'); os.chmod(t, 0o755)
-    task = TASK.format(seconds=s.get("seconds_per_case", 10), about=s.get("about", s["name"]), fields=json.dumps(s["fields"]), n=len(load_cases(s, "search")), feedback=feedback, more=more,
+    task = TASK.format(seconds=s.get("seconds_per_case", 10), about=s.get("about", s["name"]), fields=json.dumps(s["fields"]), signature="step(state, event)" if seq else "run(input)", n=len(whole(load_cases(s, "search"))), feedback=feedback, more=more,
                        library="the Python standard library and " + ", ".join(s["packages"]) if s.get("packages") else "the Python standard library only",
                        targets="; ".join(f"{k} {op} {v:.2%}" for k, (op, v) in s["targets"].items()))
     write(os.path.join(out, "TASK.md"), task); return out, prog, task
@@ -537,6 +611,7 @@ def main(argv=None):
         if c == "disputes": q.add_argument("--split", default="search", choices=SPLITS)
         if c == "judge": q.add_argument("--sealed", help="judge on this file of cases instead of the spec's")
     for c in ("rules", "run"): q = sub.add_parser(c); q.add_argument("spec"); q.add_argument("program"); q.add_argument("inputs", help="a file of json lines, or - for stdin")
+    q = sub.add_parser("reward"); q.add_argument("spec"); q.add_argument("program"); q.add_argument("--split", default="search", choices=SPLITS)
     q = sub.add_parser("audit"); q.add_argument("spec"); q.add_argument("-n", type=int, default=40); q.add_argument("--split", default="sealed", choices=SPLITS); q.add_argument("--seed", type=int, default=0)
     q = sub.add_parser("build"); q.add_argument("spec"); q.add_argument("--agent", default="claude", help="claude, codex, or any command that reads the task on stdin and works in its current folder")
     q.add_argument("--out"); q.add_argument("--rounds", type=int, default=3); q.add_argument("--no-agent-sandbox", action="store_true", help="for an agent that brings its own sandbox")
@@ -554,6 +629,7 @@ def main(argv=None):
     if a.cmd == "disputes": return disputes(s, a.program, a.split)
     if a.cmd == "rules": sys.exit(not rules(s, a.program, a.inputs))
     if a.cmd == "run": return run(s, a.program, a.inputs)
+    if a.cmd == "reward": return reward(s, a.program, a.split)
     if a.cmd == "audit": return audit(s, a.n, a.split, a.seed)
     sys.exit(not build(s, a.agent, a.out or os.path.join("build", s["name"]), a.rounds, not a.no_agent_sandbox))
 

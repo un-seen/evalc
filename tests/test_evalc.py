@@ -120,6 +120,44 @@ class Case(unittest.TestCase):
     def test_packages_need_an_exact_version(self):
         self.spec({**SPEC, "packages": ["numpy"]}); code, out = self.cli("check", f"{self.d}/spec.json"); self.assertIn("exact version", out)
 
+    def sequences(self, rules=("total >= was.total",)):
+        """Add up the numbers seen so far. A null event says nothing."""
+        n = 0
+        for k in evalc.SPLITS:
+            with open(f"{self.d}/{k}.jsonl", "w") as f:
+                for _ in range(20):
+                    n += 1; ev, st, t = [], [], 0
+                    for j in range(5 + n % 3): x = None if j == 2 else n + j; t += x or 0; ev.append({"x": x}); st.append({"total": t})
+                    f.write(json.dumps({"id": f"s{n}", "events": ev, "states": st}) + "\n")
+        self.spec({**SPEC, "name": "sum", "fields": {"total": {"type": "number"}}, "rules": list(rules)})
+
+    ADD = "def step(state, e):\n    t = (state['memory'] if state else 0) + (e['x'] or 0)\n    return {'total': {'value': t, 'accept': True}, 'memory': t}\n"
+
+    def test_a_sequence_program_gets_its_state_back(self):
+        self.sequences(); self.assertEqual(self.cli("check", f"{self.d}/spec.json")[0], 0)
+        code, out = self.judge(self.ADD); self.assertEqual(code, 0, out); self.assertIn("in 0 of 20 cases", out); self.assertIn("reward 1.000", out)
+
+    def test_state_kept_outside_the_state_is_mixed_up(self):
+        self.sequences(rules=()); code, out = self.judge("T = 0\ndef step(state, e):\n    global T\n    T = (T if state else 0) + (e['x'] or 0)\n    return {'total': T}\n"); self.assertEqual(code, 1, out)
+
+    def test_a_failed_step_leaves_the_state_and_the_rest_goes_on(self):
+        self.sequences(); p = self.program(self.ADD.replace("    t =", "    if e['x'] is None: 1/0\n    t =", 1)); s = evalc.load_spec(f"{self.d}/spec.json"); c = evalc.load_cases(s, "search")
+        rows = evalc.grade(s, c, evalc.execute(s, p, c)); self.assertEqual({r.case.split("#")[1] for r in rows if not r.right}, {"3"}); self.assertFalse(any(r.accepted and not r.right for r in rows))
+
+    def test_was_is_the_last_accepted_value(self):
+        s = {"rules": [evalc.Rule("a >= was.a", {"a": {"type": "number"}})], "fields": {"a": {"type": "number"}}}
+        def broken(*v): return [i for i, _, _ in evalc.rule_breaks(s, {i: {"seq": "q", "out": {"a": {"value": x, "accept": ok}}} for i, (x, ok) in enumerate(v)})]
+        self.assertEqual(broken((3, True), (1, False), (2, True), (3, True)), [2]); self.assertEqual(broken((3, False), (2, True)), [])
+        with self.assertRaises(SystemExit): evalc.Rule("a >= was.b", {"a": {"type": "number"}})
+        with self.assertRaises(SystemExit): evalc.Rule("a.real >= 0", {"a": {"type": "number"}})
+
+    def test_reward_and_run_on_sequences(self):
+        self.sequences(); p = self.program(self.ADD.replace("'value': t", "'value': t - 99 * (e['x'] is None)")); code, out = self.cli("reward", f"{self.d}/spec.json", p); self.assertEqual(code, 0, out)
+        r = json.loads(out.splitlines()[0]); self.assertEqual(r["steps"][:4], [1, 1, -40, 1]); self.assertEqual(r["reward"], sum(r["steps"]))
+        open(f"{self.d}/in.jsonl", "w").write(json.dumps({"id": "z", "events": [{"x": 5}, {"x": None}, {"x": 1}]}) + "\n")
+        out = [json.loads(l) for l in self.cli("run", f"{self.d}/spec.json", p, f"{self.d}/in.jsonl")[1].splitlines()]
+        self.assertEqual([(o["id"], o["out"]["total"]["accept"]) for o in out], [("z#1", True), ("z#2", False), ("z#3", True)]); self.assertEqual(out[1]["broken_rules"], ["total >= was.total"])
+
     def test_bound(self):
         self.assertAlmostEqual(evalc.at_most(0, 300), 1 - .05 ** (1 / 300), places=6); self.assertAlmostEqual(evalc.at_most(1, 100), 0.0466, places=3); self.assertEqual(evalc.at_most(5, 5), 1.0)
 

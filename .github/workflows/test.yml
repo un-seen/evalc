@@ -18,4 +18,4 @@ jobs:
           sudo apt-get install -y bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: python tests/test_evalc.py
-      - run: for e in metar receipts sms-spam; do python evalc.py check environments/$e/spec.json || exit 1; done
+      - run: for e in metar receipts sms-spam flights; do python evalc.py check environments/$e/spec.json || exit 1; done
