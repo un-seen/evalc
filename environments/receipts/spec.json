@@ -7,5 +7,9 @@
     "total": {"type": "number"}
   },
   "targets": {"right_and_accepted": [">=", 0.80], "wrong_but_accepted": ["<=", 0.03]},
+  "rules": [
+    "total >= 0 and subtotal >= 0 and tax >= 0",
+    "tax < total"
+  ],
   "cases": {"search": "search.jsonl", "gate": "gate.jsonl", "sealed": "sealed.jsonl"}
 }

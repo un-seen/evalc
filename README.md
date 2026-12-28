@@ -4,7 +4,7 @@
 
 evalc is a compiler. `javac` compiles Java, and `evalc` compiles an eval: a set of cases with their right answers, and how often a program must get them right. A coding agent writes the program. The build passes only if the program meets your targets on cases the agent never saw.
 
-This repository has three programs built this way. The first decodes airport weather reports. This is its verdict on 285 reports from airports the agent never saw:
+This repository has four programs built this way. The first decodes airport weather reports. This is its verdict on 285 reports from airports the agent never saw:
 
 ```
 $ evalc judge environments/metar/spec.json programs/metar
@@ -22,7 +22,7 @@ The result is ordinary Python that you can read, run offline and keep. It calls 
 
 ## Install evalc and run it
 
-You need Python 3.9 or later. evalc is one file with no dependencies.
+You need Python 3.9 or later. evalc is one file with no dependencies. An environment that lists packages also needs [uv](https://docs.astral.sh/uv/), or the Python version it names.
 
 ```
 git clone https://github.com/un-seen/evalc
@@ -59,6 +59,29 @@ The cases are in three files. The agent works from `search.jsonl`. It never sees
 
 The program must return a value for each field and say whether it accepts it: `{"value": 12, "accept": true}`. An accepted value is used with nobody checking it. A held value goes to a person. That is why there are two targets: a program that is unsure should say so, and one that is wrong and sure should fail.
 
+## Rules hold for every output
+
+Cases show what is right for some inputs. A rule says what must hold for all of them, and it needs no answers:
+
+```json
+"rules": ["dewpoint_c <= temperature_c", "gust_knots > wind_knots"]
+```
+
+A rule compares fields, and applies when every field in it has an accepted value. evalc uses rules in four places:
+
+- **`check` tests the rule itself.** If a stored answer breaks it, the rule or the answer is wrong, and the build stops.
+- **`gate` and `judge` fail a program on one break,** even when it meets its targets.
+- **`rules` tests a program on inputs that have no answers.** The weather program kept its four rules on the latest report of all 5,150 airports.
+- **`run` checks each output in use.** A value that breaks a rule is held for a person.
+
+The first rule found a wrong answer in our sealed weather cases. The report has `03/32`, a typing error for 3.3 and 2.2 degrees, and the official decoder published a dew point of 32.
+
+This borrows from TLA+, a language for writing down a system's design and checking rules in every state the design can reach. evalc does less: it tests a program on the inputs you give it, and proves nothing about the others.
+
+## An input can be a photo or any other file
+
+Name the file in the input: `{"photo": {"file": "photos/1.jpg"}}`. The program gets the path of a copy. A spec can also list packages with exact versions, such as a text reader with its model inside. evalc installs them once, and the program still runs with no network.
+
 ## How a build works
 
 | Step | Cases used | What the agent learns |
@@ -70,7 +93,7 @@ The program must return a value for each field and say whether it accepts it: `{
 
 The program runs with no network, no file writes and no way to read the case files. It sees one input at a time.
 
-## Three programs that passed
+## Four programs that passed
 
 Each target was set before a program was written. Each row is the program's one verdict on the sealed cases.
 
@@ -78,15 +101,18 @@ Each target was set before a program was written. Each row is the program's one 
 |---|---|---|---|---|
 | [`metar`](programs/metar/program.py) | Decodes airport weather reports into 7 values | **99.8%** (target 97%) | **0 of 1,995** (limit 0.5%) | 1.2 minutes |
 | [`receipts`](programs/receipts/program.py) | Reads the subtotal, tax and total from a receipt's words and their positions | **91.5%** (target 80%) | **3 of 530**, 0.57% (limit 3%) | 3.4 minutes |
+| [`receipt-photos`](programs/receipt-photos/program.py) | Reads the same three amounts from a photo of the receipt | **89.1%** (target 70%) | **4 of 530**, 0.75% (limit 3%) | 18 minutes |
 | [`sms-spam`](programs/sms-spam/program.py) | Sorts text messages into spam and ham, meaning messages from people | **97.3%** (target 95%) | **6 of 1,529**, 0.39% (limit 1%) | 8.3 minutes |
 
-A coding agent wrote each one in a folder made by `evalc prepare`. We read the log of its commands before running `gate` and `judge`. All three passed the gate in the first round.
+A coding agent wrote each one in a folder made by `evalc prepare`. We read the log of its commands before running `gate` and `judge`. All four passed the gate in the first round.
 
 **We also tested the first weather program on reports that did not exist when it was written.** It was finished at 10:18 UTC on 28 December 2026. On 43 reports issued from 10:20 to 11:00 that day, it got 300 of 301 values right and met both targets. The one miss was accepted: an airport sent a pressure of 1081 hPa, which is probably a typing error for 1018. The official decoder left it blank, and the program did not. This sample is small: the true rate of wrong accepted values could be as high as 1.57%. `make.py --after` in `environments/metar` draws a new set like this one.
 
 **One command does all of it.** We then ran `evalc build environments/metar/spec.json --agent claude` once. It wrote a second weather program and passed it in 1.1 minutes: 99.8% right and accepted, and 0 of 1,995 wrong but accepted. The first program had already used those sealed cases, so this pass is weaker evidence than the one in the table.
 
-**The programs differ in kind.** Two are rules and arithmetic. The spam program is a small statistical model that the agent fitted itself, with its weights in a 172 KB file. To fit it again, copy `search.jsonl` into `programs/` and run `fit.py`.
+**The programs differ in kind.** Two are rules and arithmetic. The photo program reads the text with RapidOCR, which is open source, and accepts an amount only when the receipt's own arithmetic supports it. The spam program is a small statistical model that the agent fitted itself, with its weights in a 172 KB file. To fit it again, copy `search.jsonl` into `programs/` and run `fit.py`.
+
+**Reading from the photo cost little.** The words program gets a clean list of words and scores 91.5%. The photo program has to find the words itself and scores 89.1% on the same 178 receipts. A different agent wrote it, and it saw none of those receipts. Two of its four wrong accepted values are plain errors: it took "TOTAL" where the receipt also prints "GRAND TOTAL", and it read a damaged 54,000 as 5,000. The other two depend on how CORD labels a receipt.
 
 **The receipt answers disagree with each other.** Some receipts print one amount beside "Sub Total" and then the cash paid. CORD, the public dataset they come from, calls that amount the subtotal on some receipts and the total on others. The program holds many of these for a person.
 
@@ -102,6 +128,8 @@ A coding agent wrote each one in a folder made by `evalc prepare`. We read the l
 | `evalc gate SPEC PROGRAM` | Prints totals on the gate cases |
 | `evalc judge SPEC PROGRAM` | Gives the verdict, and refuses to judge the same program twice |
 | `evalc disputes SPEC PROGRAM` | Shows accepted misses beside their input, so you can see which side is wrong |
+| `evalc rules SPEC PROGRAM INPUTS` | Checks the rules on inputs that have no answers |
+| `evalc run SPEC PROGRAM INPUTS` | Runs the program, one JSON line out for each input |
 | `evalc audit SPEC` | Prints random answers to check by hand, and says what a clean sample would prove |
 
 ## Your answers are probably wrong somewhere
@@ -130,5 +158,6 @@ evalc is under the MIT licence. The cases keep their own:
 - `metar`: reports from the [Aviation Weather Center](https://aviationweather.gov) of the US National Weather Service, in the public domain.
 - `receipts`: [CORD v2](https://huggingface.co/datasets/naver-clova-ix/cord-v2) by Park et al., 2019, CC BY 4.0. We kept the words and their boxes, and removed the label on each word.
 - `sms-spam`: [SMS Spam Collection](https://archive.ics.uci.edu/dataset/228/sms+spam+collection) by Almeida and Hidalgo, 2011, CC BY 4.0. We removed repeated messages.
+- `receipt-photos`: the photos of the same CORD receipts, CC BY 4.0. They are not in this repository: `make.py` downloads 1.4 GB and makes smaller copies.
 
 Made by [hedwigai](https://www.hedwigai.com).

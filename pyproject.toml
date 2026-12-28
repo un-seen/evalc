@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "evalc"
-version = "0.1.0"
+version = "0.2.0"
 description = "Write the eval, get the program. A compiler whose source file is an eval: an agent writes the code, and it only builds if it passes cases it has never seen."
 readme = "README.md"
 requires-python = ">=3.9"

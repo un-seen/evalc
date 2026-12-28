@@ -11,5 +11,14 @@
     "pressure_hpa": {"type": "number", "tolerance": 0.15}
   },
   "targets": {"right_and_accepted": [">=", 0.97], "wrong_but_accepted": ["<=", 0.005]},
+  "rules": [
+    "dewpoint_c <= temperature_c",
+    "gust_knots > wind_knots",
+    "pressure_hpa >= 870 and pressure_hpa <= 1084",
+    "wind_knots >= 0 and wind_knots < 200"
+  ],
+  "wrong_answers": {
+    "KCLT-1798407360": "The report says 03/32, a typing error: its own remark T00330022 gives a dew point of 2.2. The official decoder published 32."
+  },
   "cases": {"search": "search.jsonl", "gate": "gate.jsonl", "sealed": "sealed.jsonl"}
 }

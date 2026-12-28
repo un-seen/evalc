@@ -1,0 +1,20 @@
+{
+  "name": "receipt-photos",
+  "about": "Read the subtotal, the tax and the total from a photo of an Indonesian receipt. Amounts are in rupiah. A value the receipt does not print is null.",
+  "fields": {
+    "subtotal": {"type": "number"},
+    "tax": {"type": "number"},
+    "total": {"type": "number"}
+  },
+  "targets": {"right_and_accepted": [">=", 0.70], "wrong_but_accepted": ["<=", 0.03]},
+  "rules": [
+    "total >= 0 and subtotal >= 0 and tax >= 0",
+    "tax < total"
+  ],
+  "python": "3.12",
+  "packages": ["rapidocr==3.10.1", "onnxruntime==1.32.0", "opencv-python-headless==5.1.0.95", "numpy==2.5.5", "pillow==13.0.0"],
+  "seconds_per_case": 60,
+  "workers": 3,
+  "hide": ["../receipts"],
+  "cases": {"search": "search.jsonl", "gate": "gate.jsonl", "sealed": "sealed.jsonl"}
+}

@@ -10,14 +10,16 @@
   evalc judge SPEC PROGRAM            the verdict, on sealed cases, once per program
   evalc disputes SPEC PROGRAM         accepted misses beside their input: is the program wrong, or the answer?
   evalc audit SPEC [-n 40]            random answers to check by hand, and what they would prove
+  evalc rules SPEC PROGRAM INPUTS     does the program keep the spec's rules on inputs that have no answers?
+  evalc run SPEC PROGRAM INPUTS       use the program: one json line out per input, rule breakers held
 
 A spec names the fields, the targets and the cases. A case is one json line: {"id", "input", "answer"}.
 A program is a folder with program.py, which defines run(input) and returns, for each field,
 {"value": v, "accept": true or false}. Accept means the value may be used with nobody checking it.
 """
-import argparse, collections, hashlib, json, os, random, shutil, subprocess, sys, tempfile, threading, time
+import argparse, ast, collections, concurrent.futures, hashlib, json, os, random, shutil, subprocess, sys, tempfile, threading, time
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 METRICS = ("right", "right_and_accepted", "wrong_but_accepted", "cases_done")
 SPLITS = ("search", "gate", "sealed")
 AGENTS = {
@@ -37,6 +39,10 @@ def load_spec(path):
         if m not in METRICS or op not in (">=", "<="): sys.exit(f"unknown target {m} {op}; metrics are {', '.join(METRICS)}")
     for f in s["fields"].values():
         if f.get("type") not in ("text", "number", "choice"): sys.exit("a field's type is text, number or choice")
+    s["hide"] = [os.path.join(base, os.path.expanduser(p)) for p in s.get("hide", [])]
+    s["rules"] = [Rule(r, s["fields"]) for r in s.get("rules", [])]
+    for p in s.get("packages", []):
+        if "==" not in p: sys.exit(f"give the exact version of each package: {p}")
     return s
 
 
@@ -50,8 +56,71 @@ def write(p, text):
 
 def load_cases(s, split):
     if split not in s["cases"]: sys.exit(f"the spec has no {split} cases")
-    return [json.loads(l) for l in read(s["cases"][split]).split("\n") if l.strip()]
+    return read_cases(s["cases"][split])
 
+
+def read_cases(path):
+    """Each case remembers its folder, since a file named in an input is relative to it."""
+    return [{**json.loads(l), "_dir": os.path.dirname(os.path.abspath(path))} for l in read(path).split("\n") if l.strip()]
+
+
+def files(c):
+    """An input value of {"file": "photos/1.jpg"} is a file: the program is given the path of a copy."""
+    return {k: os.path.join(c["_dir"], v["file"]) for k, v in c["input"].items() if isinstance(v, dict) and set(v) == {"file"}} if isinstance(c["input"], dict) else {}
+
+
+# ---------------------------------------------------------------- rules: what must hold for every output, answer or no answer
+
+class Rule:
+    """A comparison over field names, such as "tax < total or tax == 0". It is checked when every field in it has an accepted value."""
+    ALLOWED = (ast.Expression, ast.BoolOp, ast.And, ast.Or, ast.UnaryOp, ast.Not, ast.USub, ast.BinOp, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Compare,
+               ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.Eq, ast.NotEq, ast.In, ast.NotIn, ast.Tuple, ast.Constant, ast.Name, ast.Load, ast.Call)
+    CALLS = {"abs": abs, "min": min, "max": max, "len": len}
+
+    def __init__(self, text, fields):
+        self.text = text
+        try: tree = ast.parse(text, mode="eval")
+        except SyntaxError: sys.exit(f"this rule is not a comparison: {text}")
+        names, called = set(), {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+        for n in ast.walk(tree):
+            if not isinstance(n, self.ALLOWED): sys.exit(f"a rule can only compare and add up fields: {text}")
+            if isinstance(n, ast.Name) and id(n) not in called: names.add(n.id)
+            if isinstance(n, ast.Call) and (not isinstance(n.func, ast.Name) or n.func.id not in self.CALLS): sys.exit(f"a rule can call {', '.join(self.CALLS)}: {text}")
+        if not names or names - set(fields): sys.exit(f"this rule names no field, or one that the spec lacks: {text}")
+        self.fields, self.numbers, self.code = names, {f for f in names if fields[f]["type"] == "number"}, compile(tree, "rule", "eval")
+
+    def broken(self, values):
+        """None when the rule does not apply, else whether these values break it."""
+        if any(values.get(f) is None for f in self.fields): return None
+        try: return not eval(self.code, {"__builtins__": {}}, {**self.CALLS, **{f: float(values[f]) if f in self.numbers else values[f] for f in self.fields}})
+        except (TypeError, ValueError, ZeroDivisionError): return True
+
+
+def breaks(s, values): return [r for r in s["rules"] if r.broken(values)]
+
+
+def outputs(s, result):
+    """{field: (value, accepted)} from whatever the program returned."""
+    out = result.get("out") if isinstance((result or {}).get("out"), dict) else {}; o = {}
+    for f in s["fields"]:
+        if f in out: v = out[f]; o[f] = (v.get("value"), v.get("accept") is True) if isinstance(v, dict) else (v, True)
+    return {f: (None if v == "" else v, a) for f, (v, a) in o.items()}
+
+
+def rule_breaks(s, results):
+    """[(case id, rule, values)] over the accepted values of every output."""
+    bad = []
+    for i, r in results.items():
+        v = {f: x for f, (x, ok) in outputs(s, r).items() if ok}
+        bad += [(i, b, {f: v[f] for f in sorted(b.fields)}) for b in breaks(s, v)]
+    return bad
+
+
+def show_rules(s, results, detail=False):
+    if not s["rules"]: return True
+    bad = rule_breaks(s, results); n = len({i for i, _, _ in bad}); print(f"  {len(s['rules'])} rules: " + (f"BROKEN by accepted values in {n} of {len(results)} cases" if bad else f"kept in all {len(results)} cases"))
+    for i, b, v in bad[:20] if detail else []: print(f"  BREAKS A RULE  {i}  {b.text}: got {v}")
+    return not bad
 
 # ---------------------------------------------------------------- running a program
 
@@ -68,26 +137,51 @@ for line in sys.stdin:
 """
 
 
+def interpreter(s):
+    """The Python that runs the program. A spec that names packages gets its own, made once and kept in ~/.cache/evalc."""
+    if os.environ.get("EVALC_PYTHON"): return os.environ["EVALC_PYTHON"]
+    if not s.get("packages"): return sys.executable
+    want = json.dumps([s.get("python", "%d.%d" % sys.version_info[:2]), sorted(s["packages"])]); d = os.path.join(os.path.expanduser("~/.cache/evalc"), hashlib.sha256(want.encode()).hexdigest()[:16])
+    py = os.path.join(d, "bin", "python")
+    if not os.path.exists(os.path.join(d, "ready")):
+        print("installing " + ", ".join(s["packages"]), file=sys.stderr); shutil.rmtree(d, ignore_errors=True)
+        if shutil.which("uv"): steps = [["uv", "venv", "-q", "--python", json.loads(want)[0], d], ["uv", "pip", "install", "-q", "--python", py, *s["packages"]]]
+        else: steps = [[shutil.which("python" + json.loads(want)[0]) or sys.exit(f"this environment needs uv, or Python {json.loads(want)[0]}"), "-m", "venv", d], [py, "-m", "pip", "install", "-q", *s["packages"]]]
+        for c in steps: subprocess.run(c, check=True)
+        write(os.path.join(d, "ready"), want)
+    return py
+
+
+def hidden(s, splits):
+    """Every path that gives those splits away: the case files, the files they name, and what the spec hides."""
+    out = [s["cases"][k] for k in splits if os.path.exists(s["cases"].get(k, ""))] + s["hide"]
+    for k in splits:
+        if k in s["cases"] and os.path.exists(s["cases"][k]): out += sorted({os.path.dirname(f) for c in load_cases(s, k) for f in files(c).values()})
+    return [os.path.realpath(p) for p in out if os.path.exists(p)]
+
+
+def mac_rules(paths): return "".join(f"(deny file-read* ({'subpath' if os.path.isdir(p) else 'literal'} {quoted(p)}))" for p in paths)
+def linux_rules(paths): return [x for p in paths for x in (("--tmpfs", p) if os.path.isdir(p) else ("--ro-bind", "/dev/null", p))]
+
+
 def quoted(p): return json.dumps(os.path.realpath(p))
 
 
 def program_command(s, prog):
     """The program cannot reach the network, the case files, or write to the disk."""
-    c = [sys.executable, "-I", "-B", "-c", CHILD, prog]
+    c = [interpreter(s), "-I", "-B", "-c", CHILD, prog]
     if os.environ.get("EVALC_NESTED"): return c        # already inside the agent's sandbox
     if sys.platform == "darwin":
         rules = "(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (literal \"/dev/null\"))"
-        rules += "".join(f"(deny file-read* (literal {quoted(p)}))" for p in s["cases"].values())
-        return ["sandbox-exec", "-p", rules] + c
+        return ["sandbox-exec", "-p", rules + mac_rules(hidden(s, s["cases"]))] + c
     if shutil.which("bwrap"):
-        hide = [x for p in s["cases"].values() if os.path.exists(p) for x in ("--ro-bind", "/dev/null", os.path.realpath(p))]
-        return ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", *hide, "--unshare-net", "--die-with-parent"] + c
+        return ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", *linux_rules(hidden(s, s["cases"])), "--unshare-net", "--die-with-parent"] + c
     print("warning: no sandbox found (install bubblewrap); the program could read the answers", file=sys.stderr)
     return c
 
 
 class Runner:
-    def __init__(self, s, prog): self.cmd, self.p = program_command(s, os.path.realpath(prog)), None
+    def __init__(self, cmd): self.cmd, self.p, self.tmp = cmd, None, tempfile.TemporaryDirectory()
 
     def start(self):
         self.err = tempfile.TemporaryFile("w+")
@@ -96,8 +190,11 @@ class Runner:
         if self.p.stdout.readline() != "ready\n":
             self.err.seek(0); sys.exit("the program does not load:\n" + self.err.read()[-2000:])
 
-    def ask(self, x, seconds):
+    def ask(self, c, seconds):
         if self.p is None: self.start()
+        x = c["input"]
+        for k, path in files(c).items():     # a copy with a plain name, so that the path says nothing about the case
+            to = os.path.join(os.path.realpath(self.tmp.name), "input-" + k + os.path.splitext(path)[1].lower()); shutil.copy(path, to); x = {**x, k: to}
         t = threading.Timer(seconds, self.p.kill); t.start()
         try:
             self.p.stdin.write(json.dumps(x) + "\n"); self.p.stdin.flush(); line = self.p.stdout.readline()
@@ -109,13 +206,20 @@ class Runner:
 
     def close(self):
         if self.p: self.p.stdin.close(); self.p.wait()
+        self.tmp.cleanup()
 
 
 def execute(s, prog, cases):
-    """One input at a time, in the order given: the program never sees two cases at once."""
-    r = Runner(s, prog); limit = s.get("seconds_per_case", 10)
-    try: return {c["id"]: r.ask(c["input"], limit) for c in cases}
-    finally: r.close()
+    """One input at a time: a program never sees two cases at once. A spec can ask for several copies of it side by side."""
+    limit, n = s.get("seconds_per_case", 10), max(1, min(s.get("workers", 1), len(cases))); cmd = program_command(s, os.path.realpath(prog))
+    def part(k):
+        r = Runner(cmd)
+        try: return [(c["id"], r.ask(c, limit)) for c in cases[k::n]]
+        finally: r.close()
+    if n == 1: done = dict(part(0))
+    else:
+        with concurrent.futures.ThreadPoolExecutor(n) as pool: done = dict(x for p in pool.map(part, range(n)) for x in p)
+    return {c["id"]: done[c["id"]] for c in cases}
 
 
 # ---------------------------------------------------------------- grading
@@ -137,13 +241,11 @@ def grade(s, cases, results):
     A field left out of a case's answer is not graded."""
     rows = []
     for c in cases:
-        r = results.get(c["id"]) or {}; out = r.get("out") if isinstance(r.get("out"), dict) else {}
+        out = outputs(s, results.get(c["id"]) or {})
         for name, f in s["fields"].items():
             if name not in c["answer"]: continue
-            v, ok = out.get(name), name in out
-            if isinstance(v, dict): v, ok = v.get("value"), v.get("accept") is True
-            if v == "": v = None
-            rows.append(Row(c["id"], name, v, ok, name in out and same(f, v, c["answer"][name]), c["answer"][name]))
+            v, ok = out.get(name, (None, False)); want = c["answer"][name]
+            rows.append(Row(c["id"], name, v, ok, name in out and same(f, v, want), want))
     return rows
 
 
@@ -226,7 +328,12 @@ def digest(d):
     return h.hexdigest()[:16]
 
 
-def file_digest(p): return hashlib.sha256(bytes_of(p)).hexdigest()[:16]
+def file_digest(p):
+    h = hashlib.sha256(bytes_of(p))
+    for c in read_cases(p):
+        for f in files(c).values(): h.update(bytes_of(f))
+    return h.hexdigest()[:16]
+
 def log_path(s): return os.path.join(s["_dir"], "evalc.log.jsonl")
 def read_log(s): return [json.loads(l) for l in read(log_path(s)).splitlines()] if os.path.exists(log_path(s)) else []
 def write_log(s, **rec):
@@ -244,11 +351,18 @@ def check(s):
     ids, seen = collections.Counter(c["id"] for v in sets.values() for c in v), {}
     twice = [i for i, n in ids.items() if n > 1]
     for k, v in sets.items():
-        for c in v: seen.setdefault(json.dumps(c["input"], sort_keys=True), set()).add(k)
+        for c in v: seen.setdefault(json.dumps({**c["input"], **{f: hashlib.sha256(bytes_of(p)).hexdigest() for f, p in files(c).items()}} if files(c) else c["input"], sort_keys=True), set()).add(k)
     shared = sum(len(v) > 1 for v in seen.values())
     if twice: ok = False; print(f"  {len(twice)} ids are used twice")
     if shared: ok = False; print(f"  {shared} inputs are in more than one set, so a program could remember them")
     if not twice and not shared: print("  no case is in two sets")
+    wrong = s.get("wrong_answers", {})     # {case id: why}: still graded as stored, so that past verdicts stay comparable
+    if wrong: print(f"  {len(wrong)} answers known to be wrong are left out of the rule check")
+    for r in s["rules"]:
+        used = [(k, c, r.broken(c["answer"])) for k, v in sets.items() for c in v if c["id"] not in wrong]; used = [(k, c, b) for k, c, b in used if b is not None]; bad = [(k, c) for k, c, b in used if b]
+        print(f"  rule: {r.text}   " + (f"BROKEN by {len(bad)} of {len(used)} answers, so the rule or those answers are wrong" if bad else f"kept by all {len(used)} answers it applies to"))
+        for k, c in [x for x in bad if x[0] == "search"][:3]: print(f"    {c['id']}: { {f: c['answer'][f] for f in sorted(r.fields)} }")
+        ok &= not bad
     n = sum(f in c["answer"] for c in cs for f in s["fields"]); t = s["targets"].get("wrong_but_accepted")
     print(f"  {n} sealed fields: a program with no errors would show a true rate below {at_most(0, n):.2%}")
     if t and at_most(0, n) > t[1]: print(f"  too few sealed fields to show {t[1]:.2%}: a pass will be weaker than the target reads")
@@ -259,41 +373,41 @@ def check(s):
     print("  sound" if ok else "  NOT SOUND"); return ok
 
 
-def score(s, prog, split, quiet=False):
+def score(s, prog, split):
     cs = load_cases(s, split); t = time.time(); res = execute(s, prog, cs); rows = grade(s, cs, res)
-    if not quiet: print(f"{split}: {len(cs)} cases in {time.time() - t:.1f} s"); crashes(res)
-    return cs, rows
+    print(f"{split}: {len(cs)} cases in {time.time() - t:.1f} s"); crashes(res)
+    return cs, rows, show_rules(s, res, detail=split == "search")
 
 
 def try_(s, prog, limit=200):
-    cs, rows = score(s, prog, "search"); show(s, rows); by_field(s, rows)
+    cs, rows, _ = score(s, prog, "search"); show(s, rows); by_field(s, rows)
     miss = [r for r in rows if not (r.right and r.accepted)]; miss.sort(key=lambda r: not (r.accepted and not r.right))
     for r in miss[:limit]: print(f"  {'WRONG, ACCEPTED' if r.accepted and not r.right else 'held, wrong' if not r.right else 'held, right'}  {r.case}  {r.field}: got {r.value!r}, want {r.want!r}")
     if len(miss) > limit: print(f"  and {len(miss) - limit} more")
 
 
 def gate(s, prog):
-    cs, rows = score(s, prog, "gate"); m, ok = show(s, rows)
-    write_log(s, cmd="gate", program=digest(prog), metrics=m, passed=ok); return m, ok
+    cs, rows, kept = score(s, prog, "gate"); m, ok = show(s, rows); ok = ok and kept
+    write_log(s, cmd="gate", program=digest(prog), metrics=m, rules_kept=kept, passed=ok); return {**m, "rules_kept": kept}, ok
 
 
 def judge(s, prog):
     d, key = digest(prog), file_digest(s["cases"]["sealed"]); past = [r for r in read_log(s) if r["cmd"] == "judge" and r["sealed"] == key]
     if any(r["program"] == d for r in past): sys.exit("this program was already judged on these cases; the first verdict stands")
     if past: print(f"note: these sealed cases have judged {len(past)} other program(s), so a pass is weaker evidence. Draw new ones when you can.")
-    cs, rows = score(s, prog, "sealed"); m, ok = show(s, rows); by_field(s, rows)
+    cs, rows, kept = score(s, prog, "sealed"); m, ok = show(s, rows); ok = ok and kept; by_field(s, rows)
     for n, c in cheats(s, cs).items():
         if all(meets(s, c).values()): ok = False; print(f"  a cheat also passes: {n}")
     if s.get("previous"):
         old = {(r.case, r.field): r.right and r.accepted for r in grade(s, cs, execute(s, os.path.join(s["_dir"], s["previous"]), cs))}
         broke = sum(old[r.case, r.field] and r.accepted and not r.right for r in rows); lim = s.get("max_new_breaks", 0.005)
         print(f"  {broke} fields the previous program got right are now wrong but accepted ({broke / len(rows):.2%}, limit {lim:.2%})"); ok &= broke / len(rows) <= lim
-    write_log(s, cmd="judge", program=d, sealed=key, metrics=m, passed=bool(ok))
+    write_log(s, cmd="judge", program=d, sealed=key, metrics=m, rules_kept=kept, passed=bool(ok))
     print("PASSED" if ok else "FAILED"); return ok
 
 
 def disputes(s, prog, split="search"):
-    cs, rows = score(s, prog, split); by = {c["id"]: c for c in cs}; bad = [r for r in rows if r.accepted and not r.right]
+    cs, rows, _ = score(s, prog, split); by = {c["id"]: c for c in cs}; bad = [r for r in rows if r.accepted and not r.right]
     print(f"{len(bad)} accepted misses. For each, read the input and decide: is the program wrong, or the answer?")
     for r in bad: print(f"\n{r.case}  {r.field}\n  program: {r.value!r}\n  answer:  {r.want!r}\n  input:   {json.dumps(by[r.case]['input'], ensure_ascii=False)[:1500]}")
     if split == "sealed": print("\nCorrect answers for the next version of the cases. The verdict you already have stands.")
@@ -307,16 +421,45 @@ def audit(s, n, split="sealed", seed=0):
     write_log(s, cmd="audit", split=split, shown=len(pick), seed=seed)
 
 
+def read_inputs(path):
+    """A line is a bare input, or {"id", "input"}. Answers are not needed and not looked at."""
+    out = []
+    for n, l in enumerate(sys.stdin if path == "-" else read(path).split("\n"), 1):
+        if l.strip(): x = json.loads(l); out.append({"id": str(x.get("id", n)), "input": x["input"], "_dir": os.path.dirname(os.path.abspath(path))} if isinstance(x, dict) and "input" in x else {"id": str(n), "input": x, "_dir": os.path.dirname(os.path.abspath(path))})
+    return out
+
+
+def rules(s, prog, path):
+    if not s["rules"]: sys.exit("the spec has no rules")
+    cs = read_inputs(path); t = time.time(); res = execute(s, prog, cs); o = [outputs(s, r) for r in res.values()]
+    print(f"{len(cs)} inputs without answers in {time.time() - t:.1f} s"); crashes(res)
+    n = len(cs) * len(s["fields"]) or 1; print(f"  {sum(ok for x in o for _, ok in x.values()) / n:.2%} of fields accepted")
+    bad = {i for i, _, _ in rule_breaks(s, res)}; ok = show_rules(s, res, detail=True)
+    print(f"  so accepted values break a rule in fewer than {at_most(len(bad), len(cs)):.2%} of inputs like these (95%). A value can keep every rule and still be wrong.")
+    write_log(s, cmd="rules", program=digest(prog), inputs=len(cs), broken=len(bad)); return ok
+
+
+def run(s, prog, path):
+    """The rules are also checked in use: a value that breaks one goes to a person."""
+    cs = read_inputs(path)
+    for i, r in execute(s, prog, cs).items():
+        o = outputs(s, r); bad = breaks(s, {f: v for f, (v, ok) in o.items() if ok}); held = {f for b in bad for f in b.fields}
+        rec = {"id": i, "out": {f: {"value": o.get(f, (None, False))[0], "accept": o.get(f, (None, False))[1] and f not in held} for f in s["fields"]}}
+        if bad: rec["broken_rules"] = [b.text for b in bad]
+        if "error" in r: rec["error"] = r["error"]
+        print(json.dumps(rec, ensure_ascii=False))
+
+
 TASK = """You are the code-writing step of a compiler. Write program/program.py so that it meets every target on cases you have not seen.
 
 program.py defines run(input) and returns, for each field, {{"value": v, "accept": true or false}}. A value of None says the input has no such value.
 Accept true means the value is used with nobody checking it; false sends it to a person. A wrong accepted value is the costly error.
-It runs with the Python standard library only, one input at a time, with no network and no file writes. {seconds} seconds a case at most.
+It runs with {library}, one input at a time, with no network and no file writes. {seconds} seconds a case at most.
 
 Task: {about}
 Fields: {fields}
 Targets, over all graded fields: {targets}
-
+{more}
 In this folder:
   search.jsonl   {n} cases with answers. Print a few at a time.
   ./try          scores program/ on them and shows every miss. Use it freely.
@@ -330,11 +473,11 @@ Stop when the targets are met on what you kept aside and you see no general impr
 
 def agent_command(cmd, s):
     """The agent cannot read the hidden and sealed cases, where this system has a sandbox to stop it."""
-    hidden = [p for k, p in s["cases"].items() if k != "search"]
+    no = hidden(s, [k for k in s["cases"] if k != "search"])
     if sys.platform == "darwin":
-        return ["sandbox-exec", "-p", "(version 1)(allow default)" + "".join(f"(deny file-read* (literal {quoted(p)}))" for p in hidden), "/bin/sh", "-c", cmd]
+        return ["sandbox-exec", "-p", "(version 1)(allow default)" + mac_rules(no), "/bin/sh", "-c", cmd]
     if shutil.which("bwrap"):
-        return ["bwrap", "--dev-bind", "/", "/", *[x for p in hidden for x in ("--ro-bind", "/dev/null", os.path.realpath(p))], "/bin/sh", "-c", cmd]
+        return ["bwrap", "--dev-bind", "/", "/", *linux_rules(no), "/bin/sh", "-c", cmd]
     print("warning: no sandbox found (install bubblewrap); nothing stops the agent from reading the hidden cases", file=sys.stderr)
     return ["/bin/sh", "-c", cmd]
 
@@ -343,10 +486,16 @@ def prepare(s, out, feedback=""):
     """The folder an agent works in: the task, the search cases and a way to score. Nothing about the other cases."""
     out = os.path.abspath(out); prog = os.path.join(out, "program"); os.makedirs(prog, exist_ok=True)
     shutil.copy(s["cases"]["search"], os.path.join(out, "search.jsonl")); shutil.copy(os.path.abspath(__file__), os.path.join(out, "evalc.py"))
-    pub = {k: v for k, v in s.items() if k in ("name", "about", "fields", "targets", "seconds_per_case")}
+    for c in load_cases(s, "search"):
+        for k, f in files(c).items(): to = os.path.join(out, c["input"][k]["file"]); os.makedirs(os.path.dirname(to), exist_ok=True); shutil.copy(f, to)
+    pub = {k: v for k, v in s.items() if k in ("name", "about", "fields", "targets", "seconds_per_case", "packages", "python", "workers")}; pub["rules"] = [r.text for r in s["rules"]]
+    py = interpreter(s); more = "".join(f"Rule, for accepted values: {r.text}. One break fails the build.\n" for r in s["rules"])
+    if any(files(c) for c in load_cases(s, "search")): more += "An input written as {\"file\": ...} reaches run() as the full path of that file, so open it from there.\n"
+    if s.get("packages"): more += f"Use {py} for your own experiments: it has the packages.\n"
     write(os.path.join(out, "spec.json"), json.dumps({**pub, "cases": {"search": "search.jsonl"}}, indent=1))
-    t = os.path.join(out, "try"); write(t, f'#!/bin/sh\ncd "$(dirname "$0")" && EVALC_NESTED=1 "{sys.executable}" evalc.py try spec.json program\n'); os.chmod(t, 0o755)
-    task = TASK.format(seconds=s.get("seconds_per_case", 10), about=s.get("about", s["name"]), fields=json.dumps(s["fields"]), n=len(load_cases(s, "search")), feedback=feedback,
+    t = os.path.join(out, "try"); write(t, f'#!/bin/sh\ncd "$(dirname "$0")" && EVALC_NESTED=1 EVALC_PYTHON="{py}" "{sys.executable}" evalc.py try spec.json program\n'); os.chmod(t, 0o755)
+    task = TASK.format(seconds=s.get("seconds_per_case", 10), about=s.get("about", s["name"]), fields=json.dumps(s["fields"]), n=len(load_cases(s, "search")), feedback=feedback, more=more,
+                       library="the Python standard library and " + ", ".join(s["packages"]) if s.get("packages") else "the Python standard library only",
                        targets="; ".join(f"{k} {op} {v:.2%}" for k, (op, v) in s["targets"].items()))
     write(os.path.join(out, "TASK.md"), task); return out, prog, task
 
@@ -361,7 +510,7 @@ def build(s, agent, out, rounds, sandbox=True):
         if not os.path.exists(os.path.join(prog, "program.py")): sys.exit(f"the agent wrote no program (exit {code}); see {out}/agent-{i}.log")
         m, passed = gate(s, prog); print(f"  {(time.time() - t0) / 60:.1f} minutes so far")
         if passed: break
-        feedback = "\nThis is another round. program/program.py is your last version. On hidden cases it scored: " + "; ".join(f"{k} {v:.2%}" for k, v in m.items()) + ". The targets are not all met. Make it generalise better."
+        feedback = "\nThis is another round. program/program.py is your last version. On hidden cases it scored: " + "; ".join(f"{k} {v:.2%}" for k, v in m.items() if k in METRICS) + ("" if m["rules_kept"] else "; accepted values broke a rule") + ". The targets are not all met. Make it generalise better."
     if not passed: print("\nFAILED: the hidden targets were not met, so the sealed cases were not used"); return False
     print(); return judge(s, prog)
 
@@ -369,7 +518,7 @@ def build(s, agent, out, rounds, sandbox=True):
 NEW = {"name": "", "about": "Say in one or two sentences what goes in and what comes out.",
        "fields": {"total": {"type": "number", "tolerance": 0.005}, "currency": {"type": "choice"}},
        "targets": {"right_and_accepted": [">=", 0.9], "wrong_but_accepted": ["<=", 0.01]},
-       "cases": {k: f"{k}.jsonl" for k in SPLITS}}
+       "rules": ["total >= 0"], "cases": {k: f"{k}.jsonl" for k in SPLITS}}
 
 
 def new(d):
@@ -387,6 +536,7 @@ def main(argv=None):
         q = sub.add_parser(c); q.add_argument("spec"); q.add_argument("program")
         if c == "disputes": q.add_argument("--split", default="search", choices=SPLITS)
         if c == "judge": q.add_argument("--sealed", help="judge on this file of cases instead of the spec's")
+    for c in ("rules", "run"): q = sub.add_parser(c); q.add_argument("spec"); q.add_argument("program"); q.add_argument("inputs", help="a file of json lines, or - for stdin")
     q = sub.add_parser("audit"); q.add_argument("spec"); q.add_argument("-n", type=int, default=40); q.add_argument("--split", default="sealed", choices=SPLITS); q.add_argument("--seed", type=int, default=0)
     q = sub.add_parser("build"); q.add_argument("spec"); q.add_argument("--agent", default="claude", help="claude, codex, or any command that reads the task on stdin and works in its current folder")
     q.add_argument("--out"); q.add_argument("--rounds", type=int, default=3); q.add_argument("--no-agent-sandbox", action="store_true", help="for an agent that brings its own sandbox")
@@ -402,6 +552,8 @@ def main(argv=None):
         if a.sealed: s["cases"]["sealed"] = os.path.abspath(a.sealed)
         sys.exit(not judge(s, a.program))
     if a.cmd == "disputes": return disputes(s, a.program, a.split)
+    if a.cmd == "rules": sys.exit(not rules(s, a.program, a.inputs))
+    if a.cmd == "run": return run(s, a.program, a.inputs)
     if a.cmd == "audit": return audit(s, a.n, a.split, a.seed)
     sys.exit(not build(s, a.agent, a.out or os.path.join("build", s["name"]), a.rounds, not a.no_agent_sandbox))
 

@@ -84,6 +84,42 @@ class Case(unittest.TestCase):
         p = self.program(GOOD); d = evalc.digest(p); os.makedirs(p + "/__pycache__"); open(p + "/__pycache__/program.pyc", "w").write("x")
         self.assertEqual(evalc.digest(p), d); os.makedirs(p + "/lib"); open(p + "/lib/a.py", "w").write("x"); self.assertNotEqual(evalc.digest(p), d)
 
+    def test_a_broken_rule_fails_a_program_that_meets_its_targets(self):
+        self.spec({**SPEC, "rules": ["sum < 1000"]}); bad = GOOD.replace("s = x['a'] + x['b']", "s = x['a'] + x['b'] if x['a'] != 90 else 5000")
+        code, out = self.cli("check", f"{self.d}/spec.json"); self.assertIn("kept by all", out)
+        self.spec({**SPEC, "targets": {"right_and_accepted": [">=", .9]}, "rules": ["sum < 1000"]})
+        code, out = self.judge(bad); self.assertEqual(code, 1, out); self.assertIn("BROKEN by accepted values in 1 of 40", out); self.assertNotIn("5000", out)
+        code, out = self.judge(bad.replace("'value': s, 'accept': True", "'value': s, 'accept': s < 1000"), "q"); self.assertEqual(code, 0, out)
+
+    def test_check_refuses_a_rule_the_answers_break(self):
+        self.spec({**SPEC, "rules": ["sum > 0"]}); code, out = self.cli("check", f"{self.d}/spec.json"); self.assertEqual(code, 1); self.assertIn("so the rule or those answers are wrong", out)
+
+    def test_a_rule_cannot_run_code(self):
+        for r in ("__import__('os').getcwd() == sum", "sum.real > 0", "open(sum)", "[x for x in (1,)] == sum", "total > 1", "1 < 2"):
+            self.spec({**SPEC, "rules": [r]}); code, out = self.cli("check", f"{self.d}/spec.json"); self.assertNotEqual(code, 0, r); self.assertNotIn("Traceback", out)
+
+    def test_rules_and_run_need_no_answers(self):
+        self.spec({**SPEC, "rules": ["sum < 10"]}); p = self.program(GOOD); f = f"{self.d}/in.jsonl"; open(f, "w").write('{"a": 1, "b": 2}\n{"id": "big", "input": {"a": 9, "b": 9}}\n')
+        code, out = self.cli("rules", f"{self.d}/spec.json", p, f); self.assertEqual(code, 1); self.assertIn("in 1 of 2 cases", out)
+        code, out = self.cli("run", f"{self.d}/spec.json", p, f); a, b = map(json.loads, out.splitlines())
+        self.assertEqual((a["out"]["sum"]["accept"], b["out"]["sum"]["accept"], b["broken_rules"]), (True, False, ["sum < 10"])); self.assertEqual(b["id"], "big")
+
+    def test_files_reach_the_program_as_copies_and_hidden_ones_stay_hidden(self):
+        for k in evalc.SPLITS:
+            os.makedirs(f"{self.d}/files/{k}"); rows = [json.loads(l) for l in open(f"{self.d}/{k}.jsonl")]
+            for c in rows: open(f"{self.d}/files/{k}/{c['id']}.txt", "w").write(f"{c['input']['a']} {c['input']['b']}"); c["input"] = {"page": {"file": f"files/{k}/{c['id']}.txt"}}
+            open(f"{self.d}/{k}.jsonl", "w").write("".join(json.dumps(c) + "\n" for c in rows))
+        read = GOOD.replace("def run(x):\n", "def run(x):\n    assert x['page'].endswith('/input-page.txt')\n    a, b = map(int, open(x['page']).read().split()); x = {'a': a, 'b': b}\n")
+        self.spec({**SPEC, "workers": 3}); code, out = self.judge(read); self.assertEqual(code, 0, out)
+        code, out = self.cli("prepare", f"{self.d}/spec.json", "--out", f"{self.d}/out"); self.assertEqual(os.listdir(f"{self.d}/out/files"), ["search"])
+        if sys.platform == "darwin" or evalc.shutil.which("bwrap"):
+            spy = read.replace("    s =", f"    import glob\n    assert not [p for p in glob.glob({self.d + '/files/sealed/*'!r}) if open(p).read()]\n    s =", 1)
+            s = evalc.load_spec(f"{self.d}/spec.json"); c = evalc.load_cases(s, "search")[:1]; r = evalc.execute(s, self.program(spy, "spy"), c)[c[0]["id"]]
+            self.assertTrue("PermissionError" in r.get("error", "") or "out" in r, r)
+
+    def test_packages_need_an_exact_version(self):
+        self.spec({**SPEC, "packages": ["numpy"]}); code, out = self.cli("check", f"{self.d}/spec.json"); self.assertIn("exact version", out)
+
     def test_bound(self):
         self.assertAlmostEqual(evalc.at_most(0, 300), 1 - .05 ** (1 / 300), places=6); self.assertAlmostEqual(evalc.at_most(1, 100), 0.0466, places=3); self.assertEqual(evalc.at_most(5, 5), 1.0)
 
