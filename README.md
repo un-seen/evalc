@@ -82,6 +82,8 @@ Each target was set before a program was written. Each row is the program's one 
 
 A coding agent wrote each one in a folder made by `evalc prepare`. We read the log of its commands before running `gate` and `judge`. All three passed the gate in the first round.
 
+**We also tested the first weather program on reports that did not exist when it was written.** It was finished at 10:18 UTC on 28 December 2026. On 43 reports issued from 10:20 to 11:00 that day, it got 300 of 301 values right and met both targets. The one miss was accepted: an airport sent a pressure of 1081 hPa, which is probably a typing error for 1018. The official decoder left it blank, and the program did not. This sample is small: the true rate of wrong accepted values could be as high as 1.57%. `make.py --after` in `environments/metar` draws a new set like this one.
+
 **One command does all of it.** We then ran `evalc build environments/metar/spec.json --agent claude` once. It wrote a second weather program and passed it in 1.1 minutes: 99.8% right and accepted, and 0 of 1,995 wrong but accepted. The first program had already used those sealed cases, so this pass is weaker evidence than the one in the table.
 
 **The programs differ in kind.** Two are rules and arithmetic. The spam program is a small statistical model that the agent fitted itself, with its weights in a 172 KB file. To fit it again, copy `search.jsonl` into `programs/` and run `fit.py`.
