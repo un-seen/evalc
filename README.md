@@ -148,6 +148,8 @@ A coding agent wrote each one in a folder made by `evalc prepare`. We read the l
 
 All 58 of its wrong accepted values are about climbing, descending or flying level. In 49 of them it said "level" and the aircraft was climbing or descending. The answer covers the minute after each report, which the program cannot see. In 75% of flights it accepted nothing wrong. The target was 70%, but 200 flights are too few to show that the true share is above 70%.
 
+**The photo program did worse on more photos.** After the verdict we ran it on 366 other receipts from the same dataset that it had not been tested on. It was right and accepted on 85.7%, and wrong but accepted on 20 of 1,088 (1.84%). That still meets its targets, but the first sealed set made it look better than it is. We looked at all 20 photos. Eight are errors by the program. In nine the photo shows the amount the program gave and the stored answer differs, and three can be read either way.
+
 **The receipt answers disagree with each other.** Some receipts print one amount beside "Sub Total" and then the cash paid. CORD, the public dataset they come from, calls that amount the subtotal on some receipts and the total on others. The program holds many of these for a person.
 
 ## Commands
