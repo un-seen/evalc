@@ -1,0 +1,41 @@
+{"id": "train-117", "field": "subtotal", "was": null, "now": 60000, "why": "the only amount is printed beside \"Sub Total\", followed by cash and change; no total is printed"}
+{"id": "train-117", "field": "total", "was": 60000, "now": null, "why": "the only amount is printed beside \"Sub Total\", followed by cash and change; no total is printed"}
+{"id": "train-250", "field": "subtotal", "was": null, "now": 15000, "why": "the only amount is printed beside \"Sub Total\", followed by cash and change; no total is printed"}
+{"id": "train-250", "field": "total", "was": 15000, "now": null, "why": "the only amount is printed beside \"Sub Total\", followed by cash and change; no total is printed"}
+{"id": "train-541", "field": "subtotal", "was": null, "now": 30000, "why": "the only amount is printed beside \"Sub Total\", followed by cash and change; no total is printed"}
+{"id": "train-541", "field": "total", "was": 30000, "now": null, "why": "the only amount is printed beside \"Sub Total\", followed by cash and change; no total is printed"}
+{"id": "train-553", "field": "subtotal", "was": null, "now": 15000, "why": "the only amount is printed beside \"Sub Total\", followed by cash and change; no total is printed"}
+{"id": "train-553", "field": "total", "was": 15000, "now": null, "why": "the only amount is printed beside \"Sub Total\", followed by cash and change; no total is printed"}
+{"id": "train-749", "field": "subtotal", "was": null, "now": 100000, "why": "the only amount is printed beside \"Sub Total\", followed by cash and change; no total is printed"}
+{"id": "train-749", "field": "total", "was": 100000, "now": null, "why": "the only amount is printed beside \"Sub Total\", followed by cash and change; no total is printed"}
+{"id": "train-770", "field": "subtotal", "was": null, "now": 67000, "why": "the only amount is printed beside \"Sub Total\", followed by cash and change; no total is printed"}
+{"id": "train-770", "field": "total", "was": 67000, "now": null, "why": "the only amount is printed beside \"Sub Total\", followed by cash and change; no total is printed"}
+{"id": "train-284", "field": "subtotal", "was": 127000, "now": 114300, "why": "the photo prints \"SUBTOTAL\" with another amount; the stored one is \"ITEMS TOTAL\", before a discount"}
+{"id": "train-680", "field": "subtotal", "was": 457000, "now": 378600, "why": "the photo prints \"SUBTOTAL\" with another amount; the stored one is \"ITEMS TOTAL\", before a discount"}
+{"id": "train-750", "field": "subtotal", "was": 605600, "now": 505600, "why": "the photo prints \"SUBTOTAL\" with another amount; the stored one is \"ITEMS TOTAL\", before a discount"}
+{"id": "train-290", "field": "tax", "was": null, "now": 9818, "why": "\"Pajak Resto 9,818\" is printed"}
+{"id": "train-592", "field": "tax", "was": null, "now": 4955, "why": "\"PB 1 4.955\" is printed"}
+{"id": "train-490", "field": "total", "was": null, "now": 250000, "why": "\"Total Rp. 250.000\" is printed"}
+{"id": "train-694", "field": "total", "was": null, "now": 250000, "why": "\"Total Rp. 250.000\" is printed"}
+{"id": "train-500", "field": "total", "was": null, "now": 70000, "why": "\"GRAND TOTAL 70,000\" is printed"}
+{"id": "train-649", "field": "subtotal", "was": 81618, "now": 81818, "why": "\"SUB. TOTAL 81,818\" is printed; a digit was misread"}
+{"id": "train-640", "field": "subtotal", "was": 45545, "now": 44545, "why": "\"Subtotal: 44,545.45\" is printed; a digit was misread"}
+{"id": "train-333", "field": "subtotal", "was": 54000, "now": null, "why": "54,000 is the price of the item; no subtotal is printed"}
+{"id": "train-748", "field": "tax", "was": null, "now": "left out", "why": "a VAT amount is printed but its digits cannot be read with confidence"}
+{"id": "train-593", "field": "subtotal", "was": 46000, "now": "left out", "why": "the amount is beside \"TL\", which can be read as a subtotal or not, with no tax or service after it"}
+{"id": "train-676", "field": "subtotal", "was": 22000, "now": "left out", "why": "the amount is beside \"GT\", which can be read as a subtotal or not, with no tax or service after it"}
+{"id": "train-757", "field": "subtotal", "was": 92000, "now": "left out", "why": "the amount is beside \"Total Perawatan\", which can be read as a subtotal or not, with no tax or service after it"}
+{"id": "test-918", "field": "subtotal", "was": null, "now": 156000, "why": "the only amount is printed beside \"Sub Total\", with no total printed"}
+{"id": "test-918", "field": "total", "was": 156000, "now": null, "why": "the only amount is printed beside \"Sub Total\", with no total printed"}
+{"id": "test-971", "field": "subtotal", "was": null, "now": 198000, "why": "the only amount is printed beside \"Sub Total\", with no total printed"}
+{"id": "test-971", "field": "total", "was": 198000, "now": null, "why": "the only amount is printed beside \"Sub Total\", with no total printed"}
+{"id": "train-259", "field": "subtotal", "was": null, "now": 15000, "why": "the only amount is printed beside \"Sub Total\", with no total printed"}
+{"id": "train-259", "field": "total", "was": 15000, "now": null, "why": "the only amount is printed beside \"Sub Total\", with no total printed"}
+{"id": "train-583", "field": "subtotal", "was": null, "now": 72500, "why": "the only amount is printed beside \"Sub Total\", with no total printed"}
+{"id": "train-583", "field": "total", "was": 72500, "now": null, "why": "the only amount is printed beside \"Sub Total\", with no total printed"}
+{"id": "train-719", "field": "subtotal", "was": 45545, "now": 44545, "why": "\"Subtotal: Rp44,545.45\" is printed; a digit was misread"}
+{"id": "train-271", "field": "subtotal", "was": 36000, "now": null, "why": "only \"3 Total 36.000\" is printed; there is no subtotal"}
+{"id": "test-939", "field": "total", "was": null, "now": "left out", "why": "the total line is cut off by the edge of the photo"}
+{"id": "train-555", "field": "total", "was": null, "now": "left out", "why": "half of the first two digits of the total did not print"}
+{"id": "train-327", "field": "tax", "was": 3600, "now": "left out", "why": "3,600 is beside \"INC(+)\", which can be read as a tax or not"}
+{"id": "train-427", "field": "total", "was": 726495, "now": "left out", "why": "\"Total 726,495\" is followed by a rounded \"Balance 726,500\"; either can be the total"}

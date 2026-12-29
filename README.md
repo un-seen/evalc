@@ -129,8 +129,8 @@ Each target was set before a program was written. Each row is the program's one 
 | Program | What it does | Right and accepted | Wrong but accepted | Writing time |
 |---|---|---|---|---|
 | [`metar`](programs/metar/program.py) | Decodes airport weather reports into 7 values | **99.8%** (target 97%) | **0 of 1,995** (limit 0.5%) | 1.2 minutes |
-| [`receipts`](programs/receipts/program.py) | Reads the subtotal, tax and total from a receipt's words and their positions | **91.5%** (target 80%) | **3 of 530**, 0.57% (limit 3%) | 3.4 minutes |
-| [`receipt-photos`](programs/receipt-photos/program.py) | Reads the same three amounts from a photo of the receipt | **89.1%** (target 70%) | **4 of 530**, 0.75% (limit 3%) | 18 minutes |
+| [`receipts`](programs/receipts/program.py) | Reads the subtotal, tax and total from a receipt's words and their positions | **91.5%** (target 80%) | **2 of 448**, 0.45% (limit 3%) | 3.4 minutes |
+| [`receipt-photos`](programs/receipt-photos/program.py) | Reads the same three amounts from a photo of the receipt | **88.2%** (target 70%) | **3 of 448**, 0.67% (limit 3%) | 18 minutes |
 | [`sms-spam`](programs/sms-spam/program.py) | Sorts text messages into spam and ham, meaning messages from people | **97.3%** (target 95%) | **6 of 1,529**, 0.39% (limit 1%) | 8.3 minutes |
 | [`flights`](programs/flights/program.py) | Follows an airliner from its position reports: what it is doing, and how many times it has landed | **91.9%** (target 90%) | **58 of 30,215**, 0.19% (limit 1%) | 2.8 minutes |
 
@@ -142,15 +142,19 @@ A coding agent wrote each one in a folder made by `evalc prepare`. We read the l
 
 **The programs differ in kind.** Two are rules and arithmetic. The photo program reads the text with RapidOCR, which is open source, and accepts an amount only when the receipt's own arithmetic supports it. The spam program is a small statistical model that the agent fitted itself, with its weights in a 172 KB file. To fit it again, copy `search.jsonl` into `programs/` and run `fit.py`.
 
-**Reading from the photo cost little.** The words program gets a clean list of words and scores 91.5%. The photo program has to find the words itself and scores 89.1% on the same 178 receipts. A different agent wrote it, and it saw none of those receipts. Two of its four wrong accepted values are plain errors: it took "TOTAL" where the receipt also prints "GRAND TOTAL", and it read a damaged 54,000 as 5,000. The other two depend on how CORD labels a receipt.
+**Reading from the photo cost little.** The words program gets a clean list of words and scores 91.5%. The photo program has to find the words itself and scores 88.2% on the same 151 receipts. A different agent wrote it, and it saw none of those receipts. Two of its three wrong accepted values are plain errors: it took "TOTAL" where the receipt also prints "GRAND TOTAL", and it read a damaged 54,000 as 5,000. The third is a receipt that prints the final amount only beside "CASH", which the answers do not count as a total.
 
 **The flight program counts landings that nobody heard.** We removed reports from most flights, as if the receiver were far away. The 200 sealed flights have 112 landings, and in 54 of them no report came from the ground. The program accepted no wrong landing count. We also wrote a simple program to compare. It counts only the landings it hears and never holds a value, and it accepts something wrong in 80% of flights.
 
 All 58 of its wrong accepted values are about climbing, descending or flying level. In 49 of them it said "level" and the aircraft was climbing or descending. The answer covers the minute after each report, which the program cannot see. In 75% of flights it accepted nothing wrong. The target was 70%, but 200 flights are too few to show that the true share is above 70%.
 
-**The photo program did worse on more photos.** After the verdict we ran it on 366 other receipts from the same dataset that it had not been tested on. It was right and accepted on 85.7%, and wrong but accepted on 20 of 1,088 (1.84%). That still meets its targets, but the first sealed set made it look better than it is. We looked at all 20 photos. Eight are errors by the program. In nine the photo shows the amount the program gave and the stored answer differs, and three can be read either way.
+**The photo program did slightly worse on more photos.** After the first verdict we ran it on 366 other receipts from the same dataset that it had not been tested on. With the corrected answers it was right and accepted on 86.8%, and wrong but accepted on 9 of 1,082 (0.83%). With the answers as CORD stored them, those numbers were 85.7% and 20 of 1,088 (1.84%).
 
-**The receipt answers disagree with each other.** Some receipts print one amount beside "Sub Total" and then the cash paid. CORD, the public dataset they come from, calls that amount the subtotal on some receipts and the total on others. The program holds many of these for a person.
+**We corrected the receipt answers after the first verdict.** CORD, the public dataset they come from, stored some amounts that its photos do not show. Reviewers who had not seen the stored answers read 412 of the 939 photos. We checked every difference against the photo again. We changed the answers of 23 receipts and stopped grading eight unclear amounts. [`corrections.jsonl`](environments/receipts/corrections.jsonl) lists each change with its reason.
+
+**The corrected scores are not a fresh test.** 322 of those photos were picked because a program or a small model disagreed with the answer, or because the amounts looked inconsistent. That favours the programs, since an error they agree with is harder to find. The other 90 photos were picked at random, and none had a wrong answer.
+
+**Some receipts were in the data twice.** CORD has some receipts as two photos, or as two orders of the same things. 27 of the 178 sealed receipts closely matched one in the search or gate set, so we took them out. The first verdicts, on all 178, were 91.5% and 89.1% right and accepted. They are still in each `evalc.log.jsonl`.
 
 ## Commands
 

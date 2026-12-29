@@ -3,3 +3,5 @@
 {"at": "2026-12-28T15:51:47+0530", "cmd": "gate", "program": "3cbf0005d59af69f", "metrics": {"right": 0.9666080843585237, "right_and_accepted": 0.9015817223198594, "wrong_but_accepted": 0.007029876977152899, "cases_done": 0.8697916666666666}, "passed": true}
 {"at": "2026-12-28T15:51:49+0530", "cmd": "disputes", "split": "sealed", "program": "9ea20de5e518dea4", "accepted_misses": 3}
 {"at": "2026-12-28T15:51:56+0530", "cmd": "audit", "split": "sealed", "shown": 40, "seed": 0}
+{"at": "2026-12-29T05:48:57+0530", "cmd": "gate", "program": "3cbf0005d59af69f", "metrics": {"right": 0.974308300395257, "right_and_accepted": 0.9031620553359684, "wrong_but_accepted": 0.001976284584980237, "cases_done": 0.877906976744186, "cases_clean": 0.9941860465116279}, "rules_kept": true, "passed": true}
+{"at": "2026-12-29T05:48:58+0530", "cmd": "judge", "program": "3cbf0005d59af69f", "sealed": "b0dbe4e5893324ea", "metrics": {"right": 0.9799107142857143, "right_and_accepted": 0.9151785714285714, "wrong_but_accepted": 0.004464285714285714, "cases_done": 0.8874172185430463, "cases_clean": 0.9867549668874173}, "rules_kept": true, "passed": true}

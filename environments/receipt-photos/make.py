@@ -4,7 +4,7 @@ Needs: pip install pyarrow pillow. Downloads 1.4 GB and writes about 100 MB to p
   python make.py            downloads the four files it needs, then makes the photos
   python make.py FOLDER     uses the files already in FOLDER
 
-The answers and the split are those of ../receipts. search and gate use the first 400 training photos; sealed is all of validation and test.
+The answers and the split are those of ../receipts. search and gate use the first 400 training photos; sealed is from validation and test.
 Photos are made at most 1600 pixels on the longer side and saved as JPEG, without the metadata they came with."""
 import io, json, os, sys, tempfile, urllib.request
 B = "https://huggingface.co/datasets/naver-clova-ix/cord-v2/resolve/main/data/"

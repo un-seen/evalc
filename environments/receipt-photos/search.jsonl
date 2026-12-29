@@ -86,7 +86,7 @@
 {"id": "train-113", "input": {"photo": {"file": "photos/search/train-113.jpg"}}, "answer": {"subtotal": null, "tax": null, "total": null}}
 {"id": "train-114", "input": {"photo": {"file": "photos/search/train-114.jpg"}}, "answer": {"subtotal": 70000, "tax": null, "total": 70000}}
 {"id": "train-116", "input": {"photo": {"file": "photos/search/train-116.jpg"}}, "answer": {"subtotal": 27272, "tax": 2727, "total": 29999}}
-{"id": "train-117", "input": {"photo": {"file": "photos/search/train-117.jpg"}}, "answer": {"subtotal": null, "tax": null, "total": 60000}}
+{"id": "train-117", "input": {"photo": {"file": "photos/search/train-117.jpg"}}, "answer": {"subtotal": 60000, "tax": null, "total": null}}
 {"id": "train-118", "input": {"photo": {"file": "photos/search/train-118.jpg"}}, "answer": {"subtotal": 28000, "tax": null, "total": 28000}}
 {"id": "train-120", "input": {"photo": {"file": "photos/search/train-120.jpg"}}, "answer": {"subtotal": null, "tax": null, "total": 34000}}
 {"id": "train-121", "input": {"photo": {"file": "photos/search/train-121.jpg"}}, "answer": {"subtotal": null, "tax": null, "total": 22000}}
@@ -185,7 +185,7 @@
 {"id": "train-246", "input": {"photo": {"file": "photos/search/train-246.jpg"}}, "answer": {"subtotal": null, "tax": null, "total": 43000}}
 {"id": "train-248", "input": {"photo": {"file": "photos/search/train-248.jpg"}}, "answer": {"subtotal": null, "tax": null, "total": 24000}}
 {"id": "train-249", "input": {"photo": {"file": "photos/search/train-249.jpg"}}, "answer": {"subtotal": 33000, "tax": 3300, "total": 36300}}
-{"id": "train-250", "input": {"photo": {"file": "photos/search/train-250.jpg"}}, "answer": {"subtotal": null, "tax": null, "total": 15000}}
+{"id": "train-250", "input": {"photo": {"file": "photos/search/train-250.jpg"}}, "answer": {"subtotal": 15000, "tax": null, "total": null}}
 {"id": "train-252", "input": {"photo": {"file": "photos/search/train-252.jpg"}}, "answer": {"subtotal": null, "tax": null, "total": 22000}}
 {"id": "train-253", "input": {"photo": {"file": "photos/search/train-253.jpg"}}, "answer": {"subtotal": 68180, "tax": 6818, "total": 75000}}
 {"id": "train-254", "input": {"photo": {"file": "photos/search/train-254.jpg"}}, "answer": {"subtotal": 224500, "tax": 23573, "total": 259298}}
@@ -209,12 +209,12 @@
 {"id": "train-280", "input": {"photo": {"file": "photos/search/train-280.jpg"}}, "answer": {"subtotal": 25000, "tax": null, "total": 25000}}
 {"id": "train-281", "input": {"photo": {"file": "photos/search/train-281.jpg"}}, "answer": {"subtotal": 9500, "tax": 950, "total": 10450}}
 {"id": "train-282", "input": {"photo": {"file": "photos/search/train-282.jpg"}}, "answer": {"subtotal": 76364, "tax": 8056, "total": 88620}}
-{"id": "train-284", "input": {"photo": {"file": "photos/search/train-284.jpg"}}, "answer": {"subtotal": 127000, "tax": 13653, "total": 137478}}
+{"id": "train-284", "input": {"photo": {"file": "photos/search/train-284.jpg"}}, "answer": {"subtotal": 114300, "tax": 13653, "total": 137478}}
 {"id": "train-285", "input": {"photo": {"file": "photos/search/train-285.jpg"}}, "answer": {"subtotal": null, "tax": null, "total": 75000}}
 {"id": "train-286", "input": {"photo": {"file": "photos/search/train-286.jpg"}}, "answer": {"subtotal": 14000, "tax": null, "total": 14000}}
 {"id": "train-288", "input": {"photo": {"file": "photos/search/train-288.jpg"}}, "answer": {"subtotal": 72727, "tax": 7273, "total": 80000}}
 {"id": "train-289", "input": {"photo": {"file": "photos/search/train-289.jpg"}}, "answer": {"subtotal": 169000, "tax": 16900, "total": 185900}}
-{"id": "train-290", "input": {"photo": {"file": "photos/search/train-290.jpg"}}, "answer": {"subtotal": 98180, "tax": null, "total": 107998}}
+{"id": "train-290", "input": {"photo": {"file": "photos/search/train-290.jpg"}}, "answer": {"subtotal": 98180, "tax": 9818, "total": 107998}}
 {"id": "train-292", "input": {"photo": {"file": "photos/search/train-292.jpg"}}, "answer": {"subtotal": null, "tax": null, "total": 40000}}
 {"id": "train-293", "input": {"photo": {"file": "photos/search/train-293.jpg"}}, "answer": {"subtotal": 404000, "tax": 42420, "total": 466620}}
 {"id": "train-294", "input": {"photo": {"file": "photos/search/train-294.jpg"}}, "answer": {"subtotal": 78000, "tax": null, "total": 78000}}
@@ -246,7 +246,7 @@
 {"id": "train-329", "input": {"photo": {"file": "photos/search/train-329.jpg"}}, "answer": {"subtotal": null, "tax": null, "total": 30000}}
 {"id": "train-330", "input": {"photo": {"file": "photos/search/train-330.jpg"}}, "answer": {"subtotal": 45000, "tax": null, "total": 45000}}
 {"id": "train-332", "input": {"photo": {"file": "photos/search/train-332.jpg"}}, "answer": {"subtotal": 60523, "tax": null, "total": 60523}}
-{"id": "train-333", "input": {"photo": {"file": "photos/search/train-333.jpg"}}, "answer": {"subtotal": 54000, "tax": null, "total": 54000}}
+{"id": "train-333", "input": {"photo": {"file": "photos/search/train-333.jpg"}}, "answer": {"subtotal": null, "tax": null, "total": 54000}}
 {"id": "train-334", "input": {"photo": {"file": "photos/search/train-334.jpg"}}, "answer": {"subtotal": 80909, "tax": 8091, "total": 89000}}
 {"id": "train-336", "input": {"photo": {"file": "photos/search/train-336.jpg"}}, "answer": {"subtotal": null, "tax": null, "total": 35000}}
 {"id": "train-337", "input": {"photo": {"file": "photos/search/train-337.jpg"}}, "answer": {"subtotal": 66000, "tax": 6600, "total": 72600}}

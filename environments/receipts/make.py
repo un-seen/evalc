@@ -2,8 +2,11 @@
 Needs: pip install pyarrow fsspec aiohttp requests. Downloads the labels only, not the photos.
 
 What is kept: each printed word and its box, in reading order. CORD's own label for each word is left out, since it gives the answer away.
-search and gate come from CORD's train split; sealed is its validation and test splits."""
-import json, re, sys
+search and gate come from CORD's train split; sealed is its validation and test splits.
+
+CORD has some receipts more than once, as another photo or another order of the same things. Each is kept only in the first of search, gate and sealed that has it.
+corrections.jsonl lists the answers changed after a look at the photo, with the old answer, the new one and the reason. "left out" means the amount is not graded."""
+import collections, json, os, re, sys
 B = "https://huggingface.co/datasets/naver-clova-ix/cord-v2/resolve/main/data/"
 FILES = [("train", "train-00000-of-00004-b4aaeceff1d90ecb"), ("train", "train-00001-of-00004-7dbbe248962764c5"), ("train", "train-00002-of-00004-688fe1305a55e5cc"),
          ("train", "train-00003-of-00004-2d0cd200555ed7fd"), ("validation", "validation-00000-of-00001-cc3c5779fe22e8ca"), ("test", "test-00000-of-00001-9c204eb3f4e11791")]
@@ -28,6 +31,20 @@ def case(i, split, g):
     if not isinstance(t, dict) or isinstance(s, list): return None
     a = {"subtotal": amount((s or {}).get("subtotal_price")), "tax": amount((s or {}).get("tax_price")), "total": amount(t.get("total_price"))}
     return {"id": f"{split}-{i}", "input": {"words": words}, "answer": {k: v for k, v in a.items() if v is not False}}
+def correct(sets):
+    cases = {c["id"]: c["answer"] for v in sets.values() for c in v}
+    for x in map(json.loads, open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "corrections.jsonl"))):
+        a, f = cases[x["id"]], x["field"]
+        if a.get(f, "left out") != x["was"]: sys.exit(f"{x['id']}: {f} is {a.get(f)}, and corrections.jsonl expects {x['was']}")
+        if x["now"] == "left out": del a[f]
+        else: a[f] = x["now"]
+def once(sets):
+    """Leaves a receipt out of gate and sealed when an earlier set has one with the same answers and at least 70% of the same words."""
+    kept, bag = [], lambda c: collections.Counter(re.sub(r"\W", "", w["text"]).lower() for w in c["input"]["words"])
+    for k in ("search", "gate", "sealed"):
+        new = [(c, bag(c)) for c in sets[k]]
+        new = [(c, b) for c, b in new if not any(c["answer"] == d["answer"] and sum((b & e).values()) >= 0.7 * sum((b | e).values()) for d, e in kept)]
+        print(k, len(sets[k]) - len(new), "repeats left out"); sets[k] = [c for c, _ in new]; kept += new
 def main(rows):
     sets, seen = {"search": [], "gate": [], "sealed": []}, set()
     for i, (split, g) in enumerate(rows):
@@ -36,6 +53,7 @@ def main(rows):
         key = " ".join(sorted(w["text"] for w in c["input"]["words"]))
         if key in seen: continue
         seen.add(key); sets["sealed" if split != "train" else "gate" if i % 4 == 3 else "search"].append(c)
+    correct(sets); once(sets)
     for k, v in sets.items(): open(k + ".jsonl", "w").write("".join(json.dumps(c, ensure_ascii=False) + "\n" for c in v)); print(k, len(v))
 if __name__ == "__main__":
     main(((r["split"], r["gt"]) for r in map(json.loads, open(sys.argv[1]))) if len(sys.argv) > 1 else download())
